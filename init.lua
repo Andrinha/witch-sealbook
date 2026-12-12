@@ -31,6 +31,8 @@ dofile_once( "mods/witch_notebook/files/quire_strap.lua" )
 dofile_once( "mods/witch_notebook/files/quire_strap_world.lua" )
 dofile_once( "mods/witch_notebook/files/spell_notes.lua" )
 dofile_once( "mods/witch_notebook/files/test_book.lua" )
+dofile_once( "mods/witch_notebook/files/book_wheel_draw.lua" )
+dofile_once( "mods/witch_notebook/files/book_wheel.lua" )
 dofile_once( "mods/witch_notebook/files/notebook.lua" )
 dofile_once( "mods/witch_notebook/files/effects/profiler.lua" )
 

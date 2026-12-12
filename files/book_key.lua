@@ -31,6 +31,12 @@ function book_open_key()
 	return key_setting( "open_key", DEFAULT_OPEN_KEY )
 end
 
+-- A held book's seal wheel. The key that opens the book always wins a shared binding.
+function book_wheel_key( open_key )
+	local key = key_setting( "wheel_key", 21 ) -- R
+	if key ~= ( open_key or book_open_key() ) then return key end
+end
+
 -- the keys that turn the pages back and on (the arrows always turn them too)
 function book_turn_keys()
 	return key_setting( "turn_back_key", 4 ), key_setting( "turn_on_key", 7 ) -- A, D
@@ -93,6 +99,11 @@ end
 
 function book_open_key_hint()
 	return "[" .. book_open_key_name() .. "]"
+end
+
+function book_wheel_key_hint()
+	local key = book_wheel_key()
+	return key and ( "[" .. book_key_name( key ) .. "]" )
 end
 
 -- "RMB in hand or [B]", or just "[B]" with RMB switched off

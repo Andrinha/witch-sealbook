@@ -238,10 +238,10 @@ local function howto_page( s )
 	local fire = TEMPLATES_SIGILS.fire[1]
 	local sign = TEMPLATES_SIGNS.levitation[1]
 	local fire_color = P.paper_color( "fire" )
-	local cells = { { 46, 48 }, { 134, 48 }, { 46, 116 }, { 134, 116 } }
+	local cells = { { 46, 45 }, { 134, 45 }, { 46, 109 }, { 134, 109 } }
 	local notes = { { "a sigil in", "the middle" }, { "signs around,", "facing in" }, { "the ring last,", "round them" },
 		{ "close the ring:", "it wakes!" } }
-	local R, OPEN = 19, 1.1 -- the third sketch's ring stops this short of closing (radians)
+	local R, OPEN = 17, 1.1 -- the third sketch's ring stops this short of closing (radians)
 	local START = -math.pi / 2 + 0.35
 	for i, c in ipairs( cells ) do
 		local x, y = c[1], c[2]
@@ -259,24 +259,30 @@ local function howto_page( s )
 			for k = 0, 7 do
 				local a = k * math.pi / 4 + math.pi / 8
 				marks[#marks + 1] = { { x = x + math.cos( a ) * ( R + 3 ), y = y + math.sin( a ) * ( R + 3 ) },
-					{ x = x + math.cos( a ) * ( R + 7 ), y = y + math.sin( a ) * ( R + 7 ) } }
+					{ x = x + math.cos( a ) * ( R + 6 ), y = y + math.sin( a ) * ( R + 6 ) } }
 			end
 		end
 		if i >= 2 then
 			for k = 0, 3 do
 				local a = math.pi / 4 + k * math.pi / 2
-				template_strokes( sign, x + math.cos( a ) * 12.5, y + math.sin( a ) * 12.5, 7, a - math.pi / 2, ink )
+				template_strokes( sign, x + math.cos( a ) * 11.5, y + math.sin( a ) * 11.5, 6.5, a - math.pi / 2, ink )
 			end
 		end
 		if #dots > 0 then sketch( s, dots, P.NOTE_COLOR ) end
 		sketch( s, ink, P.INK_COLOR )
-		sketch( s, template_strokes( fire, x, y, 11 ), fire_color )
+		sketch( s, template_strokes( fire, x, y, 10 ), fire_color )
 		if #marks > 0 then sketch( s, marks, i == 4 and P.GOLD_INK or P.NOTE_COLOR ) end
 		s:text( x - 38, y - 26, tostring( i ) .. ".", P.TITLE_COLOR )
 		note( s, x, y + R + 3, notes[i][1], P.TEXT_COLOR )
 		note( s, x, y + R + 12, notes[i][2], P.TEXT_COLOR )
 	end
-	note( s, size / 2, 157, "LMB on its page: the book in hand casts it", P.NOTE_COLOR )
+	local wheel = book_wheel_key_hint()
+	note( s, size / 2, wheel and 150 or 155, "Click its page to choose. LMB to cast.", P.NOTE_COLOR )
+	if wheel then
+		local hint = "Star a page. Hold " .. wheel .. " for favorites."
+		if D.text_width( hint ) > size - 16 then hint = "Star a page, then hold " .. wheel .. "." end
+		P.centered( s, 160, hint, P.TITLE_COLOR, 16 )
+	end
 end
 
 -- A list of symbols in two columns, each drawn big in the fine pen - a sign as it lies just inside the ring at its

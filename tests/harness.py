@@ -31,7 +31,7 @@ MOD_FILES = ["files/run_clock.lua", "files/templates.lua", "files/dictionary.lua
              "files/books.lua", "files/cast.lua", "files/ink.lua", "files/sheets.lua", "files/book_gfx.lua", "files/book_draw.lua", "files/page_turn.lua",
              "files/awaken.lua", "files/strokes.lua", "files/book_store.lua", "files/book_mouse.lua", "files/book_pages.lua",
              "files/book_marks.lua", "files/book_reading.lua", "files/book_undo.lua", "files/book_compass.lua", "files/book_line.lua", "files/quire_strap.lua", "files/quire_strap_world.lua", "files/spell_notes.lua", "files/test_book.lua",
-             "files/notebook.lua"]
+             "files/book_wheel_draw.lua", "files/book_wheel.lua", "files/notebook.lua"]
 # the world's magic: what casts a page
 WORLD_FILES = ["files/run_clock.lua", "files/templates.lua", "files/dictionary.lua", "files/resonances.lua", "files/sigils.lua", "files/recognizer.lua",
                GRIMOIRE_FILE] + SEAL_FILES + ["files/cast.lua"]
@@ -49,11 +49,14 @@ def real_path(path):
 
 def read_game_file(path):
     real = real_path(path)
-    return open(real, encoding="utf-8").read() if real and os.path.exists(real) else None
+    if real and os.path.exists(real):
+        with open(real, encoding="utf-8") as f:
+            return f.read()
 
 
 def read_mod_file(f):
-    return open(os.path.join(MOD, f), encoding="utf-8").read()
+    with open(os.path.join(MOD, f), encoding="utf-8") as source:
+        return source.read()
 
 
 # dofile_once of the mod's and the game's files, as the game resolves them

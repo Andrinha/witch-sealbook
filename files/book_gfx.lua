@@ -26,7 +26,7 @@ BOOK_LOOKS = {
 		kinds = { "page", "plain", "sheet", "dark", "endpaper", "title" },
 		ribbon = { w = 7, h = 40, x = 25, y = 6, color = { 190, 28, 44 } },
 		dogear = 16, number_gap = 12.5, number_y = 6,
-		name_y = 5, sheet_name_y = 12, label = { x = 9, y = 7 }, bottle = { x = 19, y = 26 }, label_gap = 3,
+		name_y = 5, sheet_name_y = 12, label = { x = 9, y = 7 }, bottle = { x = 19, y = 26 }, label_gap = 7,
 		plate = { x = 38, y = 48, w = 104, h = 84 }, emblem = { x = 89.5, y = 64, r = 34 },
 		edge = { 0.86, 0.8, 0.66 },
 	},
@@ -1126,5 +1126,6 @@ function book_gfx_create()
 	create_soft()
 	create_glyphs()
 	create_digits()
+	BookWheelDraw.create_images( make_image, hash, paper )
 	BookDraw.create_stamps() -- the pen's dots in a row, drawn as one image (book_draw.lua)
 end

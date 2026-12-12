@@ -10,6 +10,15 @@ Open the spellbook and draw a seal: a [b]ring[/b], an [b]element sigil[/b] in th
 
 [img]https://raw.githubusercontent.com/Andrinha/witch-sealbook/main/docs/flame_shot.gif[/img]
 
+[h2]Quick seal wheel[/h2]
+Click the [b]star[/b] beside a finished page or middle-click the page to add it to that book's favorites.
+
+With the closed book in hand, [b]hold R[/b], point at a seal and release to select it. Right-click to cancel. You can change the key in Mod settings.
+
+Each ring holds eight favorites. Make a full circle clockwise for the next ring or counterclockwise to go back. You can also scroll between rings.
+
+[img]https://raw.githubusercontent.com/Andrinha/witch-sealbook/main/docs/seal_wheel.gif[/img]
+
 [h2]Marking signs[/h2]
 If the book misreads a sign, you can select it and choose one from a dropdown list. The list shows the most likely readings and how closely each one matches your drawing. To clear a mark, click the marked lines and choose 'As the book reads it'.
 

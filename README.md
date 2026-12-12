@@ -30,6 +30,30 @@ some combinations resonate into magic of their own.
 **Install:** subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3813350195), or
 put this folder into `Noita/mods/witch_notebook` and enable it in the Mods menu.
 
+## Switch seals without opening the book
+
+Click the **star** beside a finished drawing or pasted sheet to add it to that book's favorites. You can also
+middle-click the page. Repeat to remove it. Only favorites appear on the wheel.
+
+With the closed book in hand, **hold R**, point towards a favorite and **release R** to select it. Left-click also
+confirms. Return to the center or right-click to cancel. The next left-click in the world casts the chosen seal.
+The world keeps moving while you choose.
+
+![A clockwise turn on the seal wheel opens the next ring of favorites](docs/seal_wheel.gif)
+
+- Each ring has eight fixed directions. The first four favorites go up, right, down and left, then the
+  diagonals fill in clockwise. A new favorite takes a free spot. The other seals stay in place.
+- **Circle clockwise** once around the center for the next ring, or counterclockwise for the previous one.
+  Start in any direction. Returning to the center clears a partial turn. You can also **scroll** between rings.
+- The left and right arrows or the page keys (**A** and **D** by default) step through the occupied directions.
+  Releasing over an empty direction cancels.
+- The ribbon marks the active seal. A drop shows the main dye. Point at a seal to see its drawing, page, element,
+  recharge time and ink.
+- With **Whole grimoire unlocked** enabled you can also star its castable pages. The Test Book keeps its full catalogue.
+
+Change **Seal wheel (hold)** and **Book UI scale** in Mod settings. If the wheel and the book share a key,
+the book opens.
+
 ## Layout
 
 | Path | What |

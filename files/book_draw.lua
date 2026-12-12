@@ -3,6 +3,9 @@
 -- (page_turn.lua), and whatever is on it bends with it: both surfaces draw the pen's dots, images and text; a flat one
 -- draws dots in a row as one image, a stamp (D.strokes).
 -- Depth (z): the smaller, the nearer - the turning sheets lie over the pages, the pages over the cover.
+-- The game's own item cards (a wand's, a spell's) are drawn at z = -1000; the book is shifted past them so the
+-- mod's interface lies over the game's, while its own depths keep their order.
+local Z_OVER_GAME = -1100
 
 BookDraw = {}
 local D = BookDraw
@@ -11,6 +14,11 @@ local gui
 local widget_id = 0
 local ui_scale = 1 -- the book's design units -> gui units: the mod's "Book UI scale" setting
 local fit_cache = {}
+
+-- a depth in the book's own scale -> the gui's, over the game's item cards
+function D.z( z )
+	return Z_OVER_GAME + ( z or 0 )
+end
 
 -- every frame, before drawing: widgets need ids that stay the same from frame to frame, the images count from 1
 function D.begin( g )
@@ -23,6 +31,11 @@ function D.next_id()
 end
 
 -- The open book is laid out and drawn in its own units, as at 100%; every gui call is scaled here, once.
+function D.requested_scale()
+	local percent = tonumber( ModSettingGet( "witch_notebook.ui_scale" ) ) or 100
+	return math.max( 50, math.min( 125, percent ) ) / 100
+end
+
 function D.set_scale( k )
 	if k ~= ui_scale then ui_scale, fit_cache = k, {} end
 end
@@ -37,21 +50,22 @@ function D.text_width( str, scale )
 end
 
 function D.text( x, y, str, color, z, alpha, scale )
-	GuiZSetForNextWidget( gui, z or 20 )
+	GuiZSetForNextWidget( gui, D.z( z or 20 ) )
 	if color then GuiColorSetForNextWidget( gui, color[1], color[2], color[3], alpha or 1 ) end
 	GuiText( gui, x * ui_scale, y * ui_scale, str, ( scale or 1 ) * ui_scale )
 	return D.text_dimensions( str, scale )
 end
 
 function D.image( x, y, file, z, color, alpha, sx, sy )
-	GuiZSetForNextWidget( gui, z )
+	GuiZSetForNextWidget( gui, D.z( z ) )
 	if color then GuiColorSetForNextWidget( gui, color[1], color[2], color[3], alpha or 1 ) end
 	GuiImage( gui, D.next_id(), x * ui_scale, y * ui_scale, file, alpha or 1, ( sx or 1 ) * ui_scale,
 		( sy or sx or 1 ) * ui_scale )
 end
 
--- a button in the book's units, its text scaled with it
-function D.button( id, x, y, label )
+-- a button in the book's units, its text scaled with it; 'z' as on the page (0 for the buttons over it)
+function D.button( id, x, y, label, z )
+	GuiZSetForNextWidget( gui, D.z( z ) )
 	return GuiButton( gui, id, x * ui_scale, y * ui_scale, label, ui_scale )
 end
 

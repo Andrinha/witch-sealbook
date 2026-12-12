@@ -11,11 +11,90 @@
 BookStore = {}
 local S = BookStore
 
-local SEAL_FIELDS = { "spell", "name", "quality", "color", "strokes", "inks", "marks", "sheet", "tier", "fresh", "draft", "reading" }
+-- A star is the one-based position on this book's wheel, or "" for no star. It travels with the
+-- page when an earlier one is torn out. Grimoire pages are shared, so their stars live on the book.
+local SEAL_FIELDS = { "spell", "name", "quality", "color", "strokes", "inks", "marks", "sheet", "tier", "fresh", "draft",
+	"reading", "keep_selection", "starred" }
 local shelf = {}        -- the witch's books: key -> state
 local wiki_strokes = {} -- lighter copies of the grimoire's pages, made when first shown
 
 function S.seal_var( st, i, field ) return book_var( st.key, "seal_" .. i .. "_" .. field ) end
+
+-- Fill the four compass points before the diagonals. Reuse holes without moving the other seals.
+local STAR_ORDER = { 1, 3, 5, 7, 2, 4, 6, 8 }
+S.WHEEL_SIZE = #STAR_ORDER
+
+local function free_slot( used )
+	local start = 0
+	while true do
+		for _, i in ipairs( STAR_ORDER ) do
+			if not used[start + i] then return start + i end
+		end
+		start = start + S.WHEEL_SIZE
+	end
+end
+
+local function save_star( st, i, slot )
+	local value = slot and tostring( slot ) or ""
+	st.seals[i].starred = value
+	GlobalsSetValue( S.seal_var( st, i, "starred" ), value )
+end
+
+local function load_stars( st )
+	local used, pending = {}, {}
+	st.wiki_stars = {}
+	for key, value in GlobalsGetValue( book_var( st.key, "wiki_stars" ), "" ):gmatch( "([^,=]+)=(%d+)" ) do
+		local slot = tonumber( value )
+		if slot > 0 and not used[slot] then
+			st.wiki_stars[key], used[slot] = slot, true
+		end
+	end
+	-- The first wheel saved every star as "1". Honor existing positions first, then give any
+	-- duplicate stars their own permanent places in page order, even while a page is being edited.
+	for i, page in ipairs( st.seals ) do
+		local slot = tonumber( page.starred )
+		if slot and slot > 0 and slot % 1 == 0 then
+			if used[slot] then pending[#pending + 1] = i else used[slot] = true end
+		else
+			page.starred = ""
+		end
+	end
+	for _, i in ipairs( pending ) do
+		local slot = free_slot( used )
+		used[slot] = true
+		save_star( st, i, slot )
+	end
+end
+
+-- A number identifies a drawn or pasted page. A string identifies a Grimoire entry, including
+-- discoveries. Keep reserving the latter's places when direct Grimoire selection is switched off.
+function S.star_slot( st, id )
+	if type( id ) == "string" then return st.wiki_stars[id] end
+	return tonumber( st.seals[id].starred )
+end
+
+function S.toggle_star( st, id )
+	local slot
+	if not S.star_slot( st, id ) then
+		local used = {}
+		for _, page in ipairs( st.seals ) do
+			local pos = tonumber( page.starred )
+			if pos then used[pos] = true end
+		end
+		for _, pos in pairs( st.wiki_stars ) do used[pos] = true end
+		slot = free_slot( used )
+	end
+	if type( id ) == "number" then
+		save_star( st, id, slot )
+	else
+		st.wiki_stars[id] = slot
+		local saved = {}
+		for key, pos in pairs( st.wiki_stars ) do saved[#saved + 1] = key .. "=" .. pos end
+		table.sort( saved )
+		GlobalsSetValue( book_var( st.key, "wiki_stars" ), table.concat( saved, "," ) )
+	end
+	return slot
+end
 
 -- a page of the grimoire, or of the Test Book (test_book.lua): its drawing in SEAL_PAGE_SIZE units
 function S.entry_strokes( entry )
@@ -110,6 +189,7 @@ function S.load( key )
 		end
 		st.seals[i] = seal
 	end
+	load_stars( st )
 	-- Unfinished pages saved with the run become a pair of drafts, leaving the next pair ready to draw on.
 	if #st.blank.strokes > 0 or #st.blank_next.strokes > 0 then
 		local i = #st.seals + 1

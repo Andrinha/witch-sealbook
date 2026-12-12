@@ -118,6 +118,30 @@ The summary names it, the notes tell it in its own line (kind `resonance`) with 
 
 ## 4. The books: inks, seal sheets, look
 
+**Seal wheel** (`files/book_wheel.lua`, `files/book_wheel_draw.lua`). Holding `wheel_key` (R by default) with
+a closed book in hand takes a snapshot of its ready favorites. In `BookStore`, `starred` stores a one-based slot
+as a string on each page. An empty string means no star. Loading an older save assigns distinct slots to pages
+that shared the original "1" flag. Each book stores its own `wiki_stars` by Grimoire key. They reserve their
+slots even when direct selection is off, and only appear when it is on. Editing a drawing reserves its slot too.
+Each group of eight positions is a ring. Opening starts at the first occupied ring and skips empty rings.
+The Test Book uses all of its own entries and opens at the active one.
+
+On a wheel with several rings, the pointer's signed angle accumulates outside the central 32 units, including
+over vacant slots. Each full turn moves a ring, with any excess carried into the next turn. Crossing the center,
+jumping more than 120 degrees in one frame, scrolling or using the page keys clears partial progress. The
+final frame of input still counts.
+
+Mod initialization prepares one thumbnail per fixed sheet, a set of 3 × 2 pixel masks and 64 short arcs
+for the gold trail. The wheel fits later drawings to their ink and renders them with the masks as each ring
+comes into view. The trail follows the signed turn and shortens if the pointer reverses. For 12 frames the
+old seals spiral under the central paper and the next ones emerge. Selection uses the new ring's final
+directions from the first frame of the transition.
+
+`notebook.lua` owns the input lock and commits a choice through the book's usual `set_active` or `set_active_wiki`.
+The active spell, drawing, item name and ribbon change together. The saved spread and recharge time stay as they
+were. An older drawing still being read can finish without replacing a later choice. A click used for selection
+or cancellation stays with the wheel until the button comes up. The confirmation fades independently of input.
+
 **Three books** (`files/books.lua`, `BOOKS`; wiki: Palm Quire, Magic Book). Each is an item of its own (`entities/spellbook.xml`, `palm_quire.xml`, `great_tome.xml`, the key in the `witch_book` variable) with its own pages, active seal and blank page:
 - **Palm Quire** - round leaves 120 across, small seals only, casts quickly (18 frames). The manga's round notepad strapped to the hand.
 - **Spellbook** - 180 pages, every run starts with it (30 frames).
@@ -145,6 +169,11 @@ The key in the `open_key` mod setting (B by default) opens the book in hand, els
 - **Turning a page** (`files/page_turn.lua`): the page is cut into strips across the way it turns - a book's into upright ones, it turns over its spine; the quire's round leaves into flat ones, they flip up over the hinge at their top onto the lid, where they lie showing their backs, the drawing faintly through them. The sheet is a curve: every point of the paper makes the same turn, but the closer to the hinge, the later (`sheet_angle`), so the sheet lifts at its edge, bends into an arc and lies down on the other side. The strips are drawn along the curve with perspective (raised paper is bigger) and light (turned away from the light - darker); where the paper leans over to the other side, its back shows - the next page. The page's content is drawn through a "surface" (`Flat`/`Curl`): the drawing's points, icons and text bend with the paper. The sheet's edge casts a soft shadow.
 
 ## Tests
+
+- `tests/test_book_wheel.py` covers the held book, saved favorites, pending readings, full and partial turns,
+  the animation, remapping, calibration, player changes, cancellation and casting. `python tests/render_wheel.py`
+  uses NumPy, Pillow and the game's font to render the book's star buttons, both rings, the trail and the
+  empty state in `tests/output/wheel/`. The GIF shows a full turn followed by a selection.
 
 - `tests/harness.py` is what the tests stand on: the lists of the mod's files (a file added to `init.lua` is added there), and the mod loaded three ways - what reads a drawing (`load_reader`), the books over stubs that record the gui and the globals (`load_mod`, `load_cast`), and a small fake world that runs (`world_runtime`). Tests take these from the harness, not from one another.
 - `docs/fire-spells.md` records the fire spell audit. `tests/test_fire_spells.py` checks the floating bonfire, fire jet, two-stage burst, expanding fire ring, harmless cold flame/heat, repeated casts and incremental grimoire generation. `tests/render_fire_spells.py` renders their particle previews into `tests/output/`.

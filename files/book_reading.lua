@@ -77,12 +77,17 @@ local function current( job )
 end
 
 -- the page no longer waits to be read: the run keeps it so
+local function clear_reading( st, page, i )
+	page.reading, page.keep_selection = "", ""
+	GlobalsSetValue( BookStore.seal_var( st, i, "reading" ), "" )
+	GlobalsSetValue( BookStore.seal_var( st, i, "keep_selection" ), "" )
+end
+
 local function done_waiting( job )
 	local page = job.page
 	if page.reading ~= "1" then return end
-	page.reading = ""
 	for i, seal in ipairs( job.st.seals ) do
-		if seal == page then GlobalsSetValue( BookStore.seal_var( job.st, i, "reading" ), "" ) end
+		if seal == page then clear_reading( job.st, page, i ) return end
 	end
 end
 
@@ -166,7 +171,7 @@ local function read_done( job, out )
 end
 
 -- The drawing on 'page' of the book 'st' is read after the pages waiting; a reading of it as it was is given up
-function R.read( st, page )
+function R.read( st, page, keep_selection )
 	local look = R.look( page )
 	for k = #queue, 1, -1 do
 		if queue[k].page == page then
@@ -176,7 +181,7 @@ function R.read( st, page )
 	end
 	local strokes, of = copy_lines( page.strokes )
 	queue[#queue + 1] = { st = st, page = page, look = look, strokes = strokes, of = of, run = read_lines }
-	page.reading = "1"
+	page.reading, page.keep_selection = "1", keep_selection or ""
 end
 
 function R.reading( page )
@@ -185,6 +190,17 @@ function R.reading( page )
 		if job.page == page then return job.look == R.look( page ) end
 	end
 	return false
+end
+
+-- A seal deliberately chosen while the book is shut takes precedence over any older drawing still being read.
+-- Mark the pages themselves so the choice also wins after Save & Quit, even before resume() queues them again.
+function R.keep_selection( st )
+	for i, page in ipairs( st.seals ) do
+		if page.reading == "1" and page.keep_selection ~= "1" then
+			page.keep_selection = "1"
+			GlobalsSetValue( BookStore.seal_var( st, i, "keep_selection" ), "1" )
+		end
+	end
 end
 
 -- how many pages wait to be read (the offline tests wait for them)
@@ -197,10 +213,9 @@ function R.resume( st )
 	for i, page in ipairs( st.seals ) do
 		if page.reading == "1" and not R.reading( page ) then
 			if page.draft == "1" and #page.strokes > 0 and seal_ring_closed( page.strokes ) then
-				R.read( st, page )
+				R.read( st, page, page.keep_selection )
 			else
-				page.reading = ""
-				GlobalsSetValue( BookStore.seal_var( st, i, "reading" ), "" )
+				clear_reading( st, page, i )
 			end
 		end
 	end

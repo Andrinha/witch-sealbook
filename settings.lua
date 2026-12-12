@@ -56,7 +56,7 @@ end
 local ui_scale_setting = {
 	id = "ui_scale",
 	ui_name = "Book UI scale",
-	ui_description = "Changes the size of the open book and its controls.\nLarger sizes are limited by the available screen space.",
+	ui_description = "Changes the size of the book, its controls and the seal wheel.\nLarger sizes are limited by the available screen space.",
 	value_default = 100,
 	value_min = 50,
 	value_max = 125,
@@ -71,6 +71,14 @@ mod_settings = {
 		ui_name = "Open / close book",
 		ui_description = "Click, then press a key. Right-click to reset to B. Esc cancels.\nA key that opens the book does not turn pages.",
 		value_default = 5,
+		scope = MOD_SETTING_SCOPE_RUNTIME,
+		ui_fn = key_setting_ui,
+	},
+	{
+		id = "wheel_key",
+		ui_name = "Seal wheel (hold)",
+		ui_description = "Click the star or middle-click a page in the open book to mark a favorite.\nHold with the book in hand. Point and release to choose. Right-click to cancel.\nCircle clockwise or scroll for the next ring. Circle the other way to go back.\nClick this setting to rebind or right-click to reset to R. The open book key takes priority.",
+		value_default = 21,
 		scope = MOD_SETTING_SCOPE_RUNTIME,
 		ui_fn = key_setting_ui,
 	},

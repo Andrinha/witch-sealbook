@@ -54,9 +54,11 @@ function M.calibrate( gui, sw, sh )
 
 	local text = "Mouse calibration: click the cross (" .. step .. "/2)"
 	local w = GuiGetTextDimensions( gui, text )
+	GuiZSetForNextWidget( gui, BookDraw.z( 0 ) )
 	GuiText( gui, ( sw - w ) / 2, sh * 0.5, text )
 	-- clicked by mistake: the button (the game places its own buttons under the real cursor) or the right button leave it
 	local cancel = "[Cancel - RMB]"
+	GuiZSetForNextWidget( gui, BookDraw.z( 0 ) )
 	GuiColorSetForNextWidget( gui, 0.7, 0.7, 0.7, 1 )
 	if GuiButton( gui, BUTTON_CANCEL, ( sw - GuiGetTextDimensions( gui, cancel ) ) / 2, sh * 0.5 + 14, cancel )
 		or InputIsMouseButtonJustDown( MOUSE_RIGHT ) then
@@ -64,6 +66,7 @@ function M.calibrate( gui, sw, sh )
 		return "cancelled"
 	end
 
+	GuiZSetForNextWidget( gui, BookDraw.z( 0 ) )
 	local clicked = GuiImageButton( gui, BUTTON_TARGET, tx, ty, "", NOTEBOOK_TARGET_IMAGE )
 	local _, _, _, x, y, width, height = GuiGetPreviousWidgetInfo( gui )
 	if clicked then

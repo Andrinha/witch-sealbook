@@ -20,6 +20,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import run_tests as R  # noqa: E402
+from harness import real_path  # noqa: E402
 
 SCALE = 3  # screen pixels per gui unit in the pictures
 # the font isn't in the unpacked data (reference/noita_data), it is in the game's own folder
@@ -112,7 +113,10 @@ class Canvas:
         self.img[dy0:dy1, dx0:dx1] = part[..., :3] * a + self.img[dy0:dy1, dx0:dx1] * (1 - a)
 
     def save(self, path):
-        Image.fromarray((np.clip(self.img, 0, 1) * 255).astype(np.uint8)).save(path)
+        frame = Image.fromarray((np.clip(self.img, 0, 1) * 255).astype(np.uint8))
+        if path is None:
+            return frame
+        frame.save(path)
         return path
 
 
@@ -178,8 +182,7 @@ class Book:
                 flat[i - 1] = abgr_to_rgba(c)
             arr = flat.reshape(h, w, 4) / 255
         else:
-            real = R.read_game_file(path) and (os.path.join(R.MOD, path[len("mods/witch_notebook/"):]) if path.startswith("mods/") else os.path.join(R.DATA, path))
-            arr = np.asarray(Image.open(real).convert("RGBA")).astype(np.float32) / 255
+            arr = np.asarray(Image.open(real_path(path)).convert("RGBA")).astype(np.float32) / 255
         self.images[path] = arr
         return arr
 
