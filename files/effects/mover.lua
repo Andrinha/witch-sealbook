@@ -8,6 +8,17 @@ dofile_once( "mods/witch_notebook/files/effects/sculpture_visuals.lua" )
 TRAILS = TRAILS or {}
 local CLIMB = 18 -- how high a step or slope the magic running on the ground climbs
 
+-- A decoy killed by damage never reaches finish(). Reclaim abandoned
+-- histories when allocating the next trail and start fresh on ID reuse.
+local function trail_for( e, age )
+	if age > 0 and TRAILS[e] then return TRAILS[e] end
+	for id in pairs( TRAILS ) do
+		if not EntityGetIsAlive( id ) then TRAILS[id] = nil end
+	end
+	TRAILS[e] = {}
+	return TRAILS[e]
+end
+
 local function finish( e )
 	TRAILS[e] = nil
 	EntityKill( e )
@@ -85,8 +96,7 @@ local function dragon( e, p, age, x, y )
 	local big = p.big or 1
 	local px, py = pos( e, p, x, y )
 	local vx, vy = p.vx or 0, p.vy or -60
-	local trail = TRAILS[e] or {}
-	TRAILS[e] = trail
+	local trail = trail_for( e, age )
 	if age >= p.frames then
 		-- it ends in a lily: a flower of its element, then a splash
 		if p.element == "water" or p.element == "storm" or p.element == "steam" then
@@ -355,7 +365,7 @@ local function leech( e, p, age, x, y )
 		local tx, ty = EntityGetTransform( target )
 		dir = tx >= px and 1 or -1
 		if ( tx - px ) ^ 2 + ( ty - py ) ^ 2 < 100 then
-			effect_set( e, "host", target )
+			effect_bind( e, "host", target )
 			fx_burst( px, py, c, 12, 40, 0.3 )
 			return
 		end
@@ -497,8 +507,7 @@ MODES.ribbon_flight = function( e, p, age, x, y )
 	end
 	local dx, dy = tx - px, ty - py
 	local d = math.sqrt( dx * dx + dy * dy )
-	local trail = TRAILS[e] or {}
-	TRAILS[e] = trail
+	local trail = trail_for( e, age )
 	if d < 6 or age >= p.frames then
 		if target ~= 0 and EntityGetIsAlive( target ) then
 			hold_creature( target, p.hold, "ribbon", "light", p.owner )
@@ -555,8 +564,7 @@ MODES.clone = function( e, p, age, x, y )
 		return
 	end
 	if age == 0 then decoy( e, 4, 3, 12 ) end
-	local trail = TRAILS[e] or {}
-	TRAILS[e] = trail
+	local trail = trail_for( e, age )
 	local ox, oy = EntityGetTransform( owner )
 	table.insert( trail, { ox, oy } )
 	while #trail > 20 do table.remove( trail, 1 ) end
@@ -599,14 +607,18 @@ end
 
 -- Sasaran's Cloak: a cloak of shadow flies after the cursor; the book's next seals come out of it
 MODES.cloak = function( e, p, age, x, y )
-	local owner = effect_owner( p )
+	local owner = EntityGetParent( e )
+	if owner == 0 then
+		-- Before cloaks were children only the player's book could direct one.
+		owner = player_entity()
+		if owner then EntityAddChild( owner, e ) end
+	end
 	if not owner or age >= p.frames then
-		if tonumber( GlobalsGetValue( "witch_notebook.remote", "0" ) ) == e then GlobalsSetValue( "witch_notebook.remote", "0" ) end
 		if owner then fx_burst( x, y, fx_color( "vacuum", 0.3 ), 20, 40, 0.5 ) end
 		finish( e )
 		return
 	end
-	if age == 0 then GlobalsSetValue( "witch_notebook.remote", tostring( e ) ) end
+	if not EntityHasTag( e, "witch_remote_cloak" ) then EntityAddTag( e, "witch_remote_cloak" ) end
 	local controls = EntityGetFirstComponent( owner, "ControlsComponent" )
 	local mx, my = x, y
 	if controls then mx, my = ComponentGetValue2( controls, "mMousePosition" ) end

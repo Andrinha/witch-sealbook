@@ -70,6 +70,106 @@ class LightSpells(unittest.TestCase):
                 # Local fog masks are on the light entity, not a perk on the player.
                 self.assertFalse(self.fog_sprites(lua, lua.eval("PLAYER")))
 
+    def test_light_sources_and_fog_survive_renumbered_components(self):
+        for key in ("floatglow", "light_beam", "glowstone_path", "light_tracer"):
+            with self.subTest(key=key):
+                lua = world_runtime()
+                g = lua.globals()
+                still_player(lua)
+                freeze_enemies(lua, ((400, -40), (450, -40), (500, -40)))
+                g.GROUND = 10
+                if key == "light_tracer":
+                    item(lua, "fragment", 200, -40)
+                e = cast_page(lua, key)
+                g.simulate(5)
+                before = len(self.fog_sprites(lua, e))
+                self.assertGreater(before, 0)
+                lua.execute("""
+                    local e = ...
+                    for _, kind in ipairs({"LightComponent", "SpriteComponent"}) do
+                        for _, id in ipairs(EntityGetComponent(e, kind)) do
+                            local v = W.comps[id].values
+                            EntityRemoveComponent(e, id)
+                            EntityAddComponent2(e, kind, v)
+                        end
+                    end
+                """, e)
+                if key == "glowstone_path":
+                    g.EntitySetTransform(g.PLAYER, 11, 7)
+                g.simulate(20)
+                self.assertFalse(list(g.W.errors.values())[:3])
+                self.assertEqual(before, len(g.EntityGetComponent(e, "LightComponent")))
+                masks = self.fog_sprites(lua, e)
+                self.assertEqual(before, len(masks))
+                active = sum(bool(g.ComponentGetValue2(c, "visible")) for c in masks)
+                self.assertEqual(before if key == "light_beam" else 1, active)
+
+    def test_golden_ink_augments_a_renewed_light_without_replacing_its_own(self):
+        for key in ("floatglow", "light_beam", "carousel", "pegasus_carriage", "phantasmal_fireball"):
+            with self.subTest(key=key):
+                lua = world_runtime()
+                g = lua.globals()
+                still_player(lua)
+                source = cast_page(lua, key)
+                g.simulate(3)
+
+                def lights():
+                    return list((g.EntityGetComponentIncludingDisabled(source, "LightComponent") or {}).values())
+
+                original = lights()
+                for amount in (0.25, 1, 1):
+                    e = lua.execute("""
+                        local key, amount = ...
+                        local data = seal_page_data({named=key, precision=1, stability=1}) .. ";ink=gold:" .. amount
+                        return cast_spell(PLAYER, parse_spell_data(data), 0,-40,1,0,200,-40,W.frame,nil)[1]
+                    """, key, amount)
+                    self.assertEqual(source, e)
+                    g.simulate(3)
+                    self.assertEqual(len(original) + 1, len(lights()))
+                    self.assertTrue(set(original).issubset(lights()))
+                    gold = g.EntityGetFirstComponent(source, "LightComponent", "witch_ink_glow")
+                    self.assertEqual(80 + 120 * amount, g.ComponentGetValue2(gold, "radius"))
+                    self.assertEqual([], list(g.W.errors.values()))
+
+    def test_old_glowstones_ignore_ids_that_now_belong_to_another_entity(self):
+        lua = world_runtime()
+        g = lua.globals()
+        g.GROUND = 10
+        still_player(lua, 11, 7)
+        freeze_enemies(lua, ((400, -40), (450, -40), (500, -40)))
+        e = cast_page(lua, "glowstone_path")
+        g.simulate(3)
+        unrelated = g.effect_glow(g.PLAYER, 255, 205, 110, 125, .5)
+        for c in g.EntityGetComponent(e, "LightComponent").values():
+            g.ComponentRemoveTag(c, "witch_light_point")
+        old = ";".join(f"{i * 11},9,{unrelated}" for i in range(1, 13))
+        g.effect_set(e, "stones", old)
+        g.EntitySetTransform(g.PLAYER, 22, 7)
+        g.simulate(5)
+        self.assertEqual(125, g.ComponentGetValue2(unrelated, "radius"))
+        self.assertEqual(12, len(g.EntityGetComponent(e, "LightComponent")))
+        self.assertEqual(2, sum(bool(g.ComponentGetValue2(c, "visible")) for c in self.fog_sprites(lua, e)))
+
+    def test_tracer_reuses_lights_after_targets_die_without_erasing_other_light(self):
+        lua = world_runtime()
+        g = lua.globals()
+        first = item(lua, "first", 80, -40)
+        other = item(lua, "second", 150, -40)
+        e = cast_page(lua, "light_tracer", 80)
+        cast_page(lua, "light_tracer", 150)
+        extra = g.effect_glow(e, 255, 205, 110, 125, .5)
+        g.simulate(2)
+        self.assertEqual(125, g.ComponentGetValue2(extra, "radius"))
+        for i in range(5):
+            g.EntityKill(other)
+            g.simulate(1)
+            other = item(lua, str(i), 150, -40)
+            self.assertEqual(e, cast_page(lua, "light_tracer", 150))
+            g.simulate(1)
+        self.assertTrue(g.EntityGetIsAlive(first))
+        self.assertEqual(3, len(g.EntityGetComponent(e, "LightComponent")))
+        self.assertEqual(3, len(self.fog_sprites(lua, e)))
+
     def test_beacon_reveal_centers_follow_lit_height_below_ceiling(self):
         lua = world_runtime()
         lua.execute('''
@@ -824,6 +924,15 @@ class LightSpells(unittest.TestCase):
                     drawings += [Wiki.as_player(base, rng, False) for _ in range(8)]
                     good = sum(Wiki.read(lua, d)[0] == key for d in drawings)
                     self.assertGreaterEqual(good, 14)
+
+    def test_shorter_recast_does_not_shorten_a_longer_light(self):
+        lua = world_runtime()
+        g = lua.globals()
+        e = cast_page(lua, "light_beam")
+        g.effect_set(e, "frames", 800)
+        g.simulate(10)
+        self.assertEqual(e, cast_page(lua, "light_beam"))
+        self.assertEqual(800, g.effect_params(e).frames)
 
     def test_renewal_before_first_update_uses_duration_not_world_age(self):
         lua = world_runtime()

@@ -26,7 +26,7 @@ end
 local x, y = EntityGetTransform( e )
 run( e, p, effect_age( p ), x, y, profile )
 started = profile and profile:begin()
-if p.reveal == 1 and EntityGetIsAlive( e ) then effect_light_visibility( e, p ) end
+if p.reveal == 1 and EntityGetIsAlive( e ) then effect_light_visibility( e ) end
 if profile then profile:finish( "light", started ) end
 -- the Sign of Mimicry: magic that takes hold of a place drifts after the caster's cursor
 if p.mimic == 1 and p.kind == "zone" and EntityGetIsAlive( e ) then

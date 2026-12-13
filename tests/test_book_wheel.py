@@ -374,6 +374,25 @@ class Wheel(unittest.TestCase):
         release(g)
         self.assertEqual(10, w.st.active)
 
+    def test_duplicate_grimoire_stars_are_repaired_around_existing_slots_even_while_hidden(self):
+        _, g = runtime("watershot:ink;")
+        saved = dict(g.globals)
+        saved[PREFIX + "seal_1_starred"] = "3"
+        saved[PREFIX + "wiki_stars"] = "pyreball=1,flame_shot=1,water_cage=5"
+        _, g = runtime(saved=saved)
+        w = hold(g)
+        self.assertEqual(1, w.count)
+        self.assertEqual(1, w.slots[3].index)
+        self.assertEqual("flame_shot=7,pyreball=1,water_cage=5", g.globals[PREFIX + "wiki_stars"])
+        _, g = runtime(saved=dict(g.globals))
+        g.settings[PREFIX + "full_grimoire"] = True
+        w = hold(g)
+        self.assertEqual(4, w.count)
+        self.assertEqual("pyreball", w.slots[1].page.key)
+        self.assertEqual("Fire", w.slots[1].element)
+        self.assertEqual("water_cage", w.slots[5].page.key)
+        self.assertEqual("flame_shot", w.slots[7].page.key)
+
     def test_page_stars_use_the_scaled_book_layout(self):
         _, g = runtime("flame_shot:blood;watershot:ink;")
         g.SW, g.SH = 1280, 720
@@ -777,7 +796,7 @@ class Wheel(unittest.TestCase):
             release(g)
             g[field] = old
 
-    def test_release_only_the_controls_we_froze(self):
+    def player_controls(self):
         lua, g = stocked()
         lua.execute("""
             witch, enabled = 1, { [1] = false, [2] = false }
@@ -801,6 +820,55 @@ class Wheel(unittest.TestCase):
                 set(c, f, v)
             end
         """)
+        return g
+
+    def test_an_open_book_cannot_transfer_its_input_lock_to_another_player(self):
+        g = self.player_controls()
+        g.enabled[1] = True
+        R.toggle_book(g)
+        self.assertFalse(g.enabled[1])
+        g.witch = g.book_owner = 2
+        g.notebook_update()
+        self.assertIsNone(g.notebook_view())
+        self.assertTrue(g.enabled[1])
+        self.assertFalse(g.enabled[2])
+        R.toggle_book(g)
+        self.assertIsNone(g.notebook_view())
+        self.assertFalse(g.enabled[2])
+
+    def test_the_original_witch_can_move_after_a_polymorph_with_the_book_open(self):
+        g = self.player_controls()
+        g.enabled[1] = True
+        R.toggle_book(g)
+        self.assertFalse(g.enabled[1])
+        g.witch, g.dead = 2, 1
+        g.notebook_update()
+        self.assertIsNone(g.notebook_view())
+        self.assertFalse(g.enabled[2])
+        # The old form was serialized with its controls disabled and comes back with a new ID.
+        g.component_tags[3], g.enabled[3] = g.component_tags[1], g.enabled[1]
+        g.witch = g.book_owner = 3
+        g.notebook_update()
+        self.assertTrue(g.enabled[3])
+        g.enabled[3] = False  # another mod disables input later
+        g.witch = 2
+        g.notebook_update()
+        g.witch = 3
+        g.notebook_update()
+        self.assertFalse(g.enabled[3])
+
+    def test_open_book_saves_from_before_control_tags_recover_only_once(self):
+        g = self.player_controls()
+        g.GameAddFlagRun("witch_notebook_spellbook")
+        g.GlobalsSetValue(g.BOOK_OPEN_VAR, "book")
+        g.notebook_on_player_spawned(1)
+        self.assertTrue(g.enabled[1])
+        g.enabled[1] = False
+        g.notebook_on_player_spawned(1)
+        self.assertFalse(g.enabled[1])
+
+    def test_release_only_the_controls_we_froze(self):
+        g = self.player_controls()
         self.assertIsNone(hold(g))
         release(g)
         self.assertFalse(g.enabled[1])

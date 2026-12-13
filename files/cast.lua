@@ -39,7 +39,6 @@ SPIN_VAR = "witch_spin" -- spin of turned signs on a projectile (behaviors/spin.
 SPELLBOOK_NEXT_CAST_VAR = "witch_notebook_next_cast" -- on the book: the frame it can cast again ('value_int') and how
                                                      -- long it waits since the last cast ('value_float', frames)
 AMPLIFY_VAR = "witch_notebook.amplify" -- casts left that the Amplification Scroll strengthens
-REMOTE_VAR = "witch_notebook.remote" -- the cloak (Sasaran's Cloak) the next spells are cast from
 
 local FIELDS_NUMBERS = { force = true, focus = true, spread = true, range = true, lifetime = true, heavy = true, tilt = true,
 	push_x = true, push_y = true, stability = true, precision = true, layers = true, glaives = true, span = true, repeats = true }
@@ -77,7 +76,7 @@ function spell_data( spell )
 	for _, key in ipairs( DATA_FIELDS ) do
 		local v = spell[key]
 		if v ~= nil and v ~= false then
-			parts[#parts + 1] = key .. "=" .. ( type( v ) == "number" and tostring( math.floor( v * 100 + 0.5 ) / 100 ) or tostring( v ) )
+			parts[#parts + 1] = key .. "=" .. tostring( v )
 		end
 	end
 	for _, behavior in ipairs( DICTIONARY_BEHAVIORS ) do
@@ -537,13 +536,15 @@ end
 
 -- The inks change the spell before it is cast: stronger, longer, farther; ctx learns how it looks (hidden, glowing)
 -- and what it risks (the ink boiling over). 'nested': a seal inside the seal - the risks are the main seal's.
-local function ink_apply( ctx, nested )
+-- A Repetition already carries the first cast's adjusted numbers. Keep the ink's appearance
+-- and the dye inherited by linked seals without rolling or adding the same bonuses again.
+local function ink_apply( ctx, nested, repeated )
 	local spell = ctx.spell
 	local shares = ink_mix( spell.ink )
 	ctx.ink = shares
 	for key, share in pairs( shares ) do
 		local ink = INK_BY_KEY[key]
-		if ink.force then
+		if ink.force and not repeated then
 			-- blood: much stronger and bigger, by how much - it can't be told
 			local surge = 1 + ( ink.wild or 0 ) * Random( -100, 100 ) / 100
 			spell.force = spell.force + ink.force * share * surge
@@ -556,9 +557,9 @@ local function ink_apply( ctx, nested )
 			end
 			if not nested and Random( 1, 1000 ) <= 10 * ( ink.backlash or 0 ) * share then ctx.backlash = true end
 		end
-		if ink.lifetime then spell.lifetime = spell.lifetime + ink.lifetime * share end
-		if ink.range then spell.range = spell.range + ink.range * share end
-		if ink.hidden and share >= 0.5 then ctx.hidden = true end
+		if ink.lifetime and not repeated then spell.lifetime = spell.lifetime + ink.lifetime * share end
+		if ink.range and not repeated then spell.range = spell.range + ink.range * share end
+		if ink.hidden and share >= INK_HIDE_SHARE then ctx.hidden = true end
 		if ink.glow then ctx.glow = math.max( ctx.glow or 0, share ) end
 		if ink.waterproof then ctx.waterproof = ( ctx.waterproof or 0 ) + share end
 	end
@@ -927,12 +928,14 @@ local function forbidden_price( ctx )
 end
 
 -- Casts the spell from x, y towards the aim; returns the projectiles' files (for tests)
-function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, frame, strokes, nested )
+-- Nested seals share the original cast's context. A delayed repetition passes true instead,
+-- since the book has already paid for the whole cast.
+function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, frame, strokes, nested, repeat_power )
 	SetRandomSeed( frame + x, frame + y )
 	local page = spell.named and page_spell( spell.named )
-	if page then spell.manifest, spell.shape, spell.forbidden = page.manifest, page.shape, page.forbidden end
+	if page then spell.manifest, spell.shape, spell.forbidden = page.manifest, page.shape, page.forbidden or spell.forbidden end
 	local ctx = { shooter = shooter, spell = spell, x = x, y = y, aim_x = aim_x, aim_y = aim_y, tx = target_x, ty = target_y,
-		frame = frame, strokes = strokes, power = 0.5 + spell.precision }
+		frame = frame, strokes = strokes, power = repeat_power or ( 0.5 + spell.precision ) }
 	-- the Amplification Scroll strengthens the next spells
 	if not nested then
 		local amplified = tonumber( GlobalsGetValue( AMPLIFY_VAR, "0" ) ) or 0
@@ -942,7 +945,7 @@ function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, fra
 			spell.force = spell.force + 1
 		end
 	end
-	ink_apply( ctx, nested )
+	ink_apply( ctx, nested, repeat_power ~= nil )
 	-- a sloppy or lopsided seal may misfire: it fizzles into a spark or releases a wrong element
 	if not nested and Random( 1, 100 ) <= misfire_chance( spell ) then
 		spell.element = Random( 1, 2 ) == 1 and "" or MISFIRE_ELEMENTS[Random( 1, #MISFIRE_ELEMENTS )]
@@ -969,17 +972,19 @@ function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, fra
 	end
 	-- the seals inside it and linked to it act together with it (a wiki's seal with a way of manifesting of its own is
 	-- one spell as a whole: its small seals are part of it)
+	local original = nested or ctx
 	local parts = ( spell.named and spell.manifest ) and {} or { spell.subs or {}, spell.links or {} }
 	for _, list in ipairs( parts ) do
 		for _, other in ipairs( list ) do
 			other.ink = other.ink or spell.ink -- drawn with the same ink
-			local more = cast_spell( shooter, other, x, y, aim_x, aim_y, target_x, target_y, frame + 1, nil, true )
+			local more = cast_spell( shooter, other, x, y, aim_x, aim_y, target_x, target_y, frame + 1, nil, original )
 			for _, f in ipairs( more ) do cast[#cast + 1] = f end
 		end
 	end
 	if ctx.backlash then backlash( ctx ) end
 	-- the Knights Moralis don't see a seal drawn with the clear ink
-	if spell.forbidden and not nested and not ctx.hidden then forbidden_price( ctx ) end
+	if original ~= true and spell.forbidden and not ctx.hidden then original.seen_forbidden = true end
+	if ctx.seen_forbidden then forbidden_price( ctx ) end
 	return cast
 end
 
@@ -1024,8 +1029,8 @@ function spellbook_use( item, holder, controls, frame )
 	local aim_x, aim_y = ComponentGetValue2( controls, "mAimingVectorNormalized" )
 	local target_x, target_y = ComponentGetValue2( controls, "mMousePosition" )
 	-- Sasaran's Cloak: the spell comes out of the cloak
-	local remote = tonumber( GlobalsGetValue( REMOTE_VAR, "0" ) ) or 0
-	if remote > 0 and EntityGetIsAlive( remote ) then
+	local remote = effect_remote( holder )
+	if remote then
 		x, y = EntityGetTransform( remote )
 		local dx, dy = target_x - x, target_y - y
 		local d = math.sqrt( dx * dx + dy * dy )

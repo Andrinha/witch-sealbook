@@ -1,0 +1,231 @@
+"""Recasting, overlapping and ending temporary enchantments."""
+
+import unittest
+
+from harness import cast_page, world_runtime
+
+
+class EffectLifetimes(unittest.TestCase):
+    def setUp(self):
+        self.lua = world_runtime()
+        self.g = self.lua.globals()
+        self.platform = self.g.EntityGetFirstComponent(self.g.PLAYER, "CharacterPlatformingComponent")
+
+    def tearDown(self):
+        self.assertEqual([], list(self.g.W.errors.values()))
+
+    def gravity(self):
+        return self.g.ComponentGetValue2(self.platform, "pixel_gravity")
+
+    def reduce(self, id, duration):
+        effect = self.g.effect_spawn("held", "shrunk", 0, 0, self.lua.table(
+            frames=duration, scale=.5, owner=id, hx=0, hy=0))
+        self.g.EntityAddChild(id, effect)
+        self.g.simulate(1)
+        return effect
+
+    def test_reduction_restores_entity_scaling_and_ignores_new_components(self):
+        g = self.g
+        id = g.ENEMIES[1]
+        g.EntitySetTransform(id, 50, -40, 0, 1.5, 2)
+        sprite = g.EntityGetFirstComponent(id, "SpriteComponent")
+        box = g.EntityGetFirstComponent(id, "HitboxComponent")
+        g.ComponentSetValue2(sprite, "special_scale_x", .9)  # dormant while inheriting the entity scale
+        width = g.ComponentGetValue2(box, "aabb_max_x")
+        self.reduce(id, 3)
+        self.assertTrue(g.ComponentGetValue2(sprite, "has_special_scale"))
+        self.assertEqual(.75, g.ComponentGetValue2(sprite, "special_scale_x"))
+        self.assertEqual(1, g.ComponentGetValue2(sprite, "special_scale_y"))
+        self.assertEqual(width / 2, g.ComponentGetValue2(box, "aabb_max_x"))
+        extra = g.EntityAddComponent2(id, "SpriteComponent", self.lua.table())
+        extra_box = g.EntityAddComponent2(id, "HitboxComponent", self.lua.table(aabb_max_x=5))
+        g.simulate(3)
+        self.assertFalse(g.ComponentGetValue2(sprite, "has_special_scale"))
+        self.assertEqual(.9, g.ComponentGetValue2(sprite, "special_scale_x"))
+        self.assertEqual(width, g.ComponentGetValue2(box, "aabb_max_x"))
+        self.assertFalse(g.ComponentGetValue2(extra, "has_special_scale"))
+        self.assertEqual(1, g.ComponentGetValue2(extra, "special_scale_x"))
+        self.assertEqual(5, g.ComponentGetValue2(extra_box, "aabb_max_x"))
+
+    def test_reductions_in_either_order_restore_only_the_original_overrides(self):
+        g = self.g
+        for id, first, second in ((g.ENEMIES[1], 3, 5), (g.ENEMIES[2], 6, 2)):
+            with self.subTest(first=first):
+                normal = g.EntityGetFirstComponent(id, "SpriteComponent")
+                scaled = g.EntityAddComponent2(id, "SpriteComponent",
+                    self.lua.table(has_special_scale=True, special_scale_x=1.25, special_scale_y=.75))
+                self.reduce(id, first)
+                self.reduce(id, second)
+                self.assertEqual(.25, g.ComponentGetValue2(normal, "special_scale_x"))
+                g.simulate(2)
+                self.assertTrue(g.ComponentGetValue2(normal, "has_special_scale"))
+                self.assertEqual(.5, g.ComponentGetValue2(normal, "special_scale_x"))
+                self.assertEqual(.625, g.ComponentGetValue2(scaled, "special_scale_x"))
+                g.simulate(3)
+                self.assertFalse(g.ComponentGetValue2(normal, "has_special_scale"))
+                self.assertTrue(g.ComponentGetValue2(scaled, "has_special_scale"))
+                self.assertEqual(1.25, g.ComponentGetValue2(scaled, "special_scale_x"))
+                self.assertEqual(.75, g.ComponentGetValue2(scaled, "special_scale_y"))
+                self.assertNotIn("witch_reduction", g.ComponentGetTags(normal) or "")
+                self.assertNotIn("witch_reduction", g.ComponentGetTags(scaled) or "")
+                self.assertFalse(g.EntityGetComponent(id, "VariableStorageComponent", "witch_reduction_base"))
+
+    def test_pegasus_recast_renews_flight_without_compounding_gravity(self):
+        flight = cast_page(self.lua, "pegasus_carriage")
+        self.g.effect_set(flight, "frames", 6)
+        self.g.simulate(2)
+        self.assertEqual(105, self.gravity())
+        second = cast_page(self.lua, "pegasus_carriage")
+        self.g.simulate(6)
+        self.assertEqual(105, self.gravity())
+        self.assertTrue(self.g.EntityGetIsAlive(second))
+        self.g.effect_set(second, "frames", self.g.effect_age(self.g.effect_params(second)))
+        self.g.simulate(1)
+        self.assertEqual(350, self.gravity())
+
+    def test_pegasus_retains_the_longer_duration_even_before_its_first_frame(self):
+        flight = cast_page(self.lua, "pegasus_carriage")
+        self.g.effect_set(flight, "frames", 5000)
+        cast_page(self.lua, "pegasus_carriage")
+        self.g.simulate(1)
+        self.assertEqual(5000, self.g.effect_params(flight).frames)
+        self.assertEqual(105, self.gravity())
+
+    def test_pegasus_restores_inverted_gravity_on_the_actual_parent(self):
+        self.g.ComponentSetValue2(self.platform, "pixel_gravity", -250)
+        flight = cast_page(self.lua, "pegasus_carriage")
+        self.g.effect_set(flight, "frames", 3)
+        self.g.simulate(1)
+        self.assertEqual(-75, self.gravity())
+        self.g.effect_set(flight, "owner", self.g.ENEMIES[1])  # stale ID after a load
+        self.g.simulate(3)
+        self.assertEqual(-250, self.gravity())
+
+    def test_pegasus_does_not_overwrite_a_later_change_to_gravity(self):
+        flight = cast_page(self.lua, "pegasus_carriage")
+        self.g.effect_set(flight, "frames", 3)
+        self.g.simulate(1)
+        self.g.ComponentSetValue2(self.platform, "pixel_gravity", 50)
+        self.g.simulate(3)
+        self.assertEqual(50, self.gravity())
+
+    def test_holding_a_creature_preserves_its_orientation_and_scale(self):
+        g = self.g
+        id = g.ENEMIES[1]
+        g.EntitySetTransform(id, 50, -40, .5, -1.5, 2)
+        g.hold_creature(id, 3, "ribbon")
+        g.simulate(3)
+        self.assertEqual((50, -40, .5, -1.5, 2), g.EntityGetTransform(id))
+
+    def test_only_the_last_hold_wakes_the_creature(self):
+        id = self.g.ENEMIES[1]
+        ai = self.g.EntityGetFirstComponent(id, "AnimalAIComponent")
+        controls = self.g.EntityAddComponent2(id, "ControlsComponent", self.lua.table())
+        self.g.hold_creature(id, 3, "ribbon")
+        self.g.hold_creature(id, 8, "sand")
+        self.g.hold_creature(id, 8, "time")
+        self.g.simulate(4)
+        self.assertFalse(self.g.ComponentGetIsEnabled(ai))
+        self.assertFalse(self.g.ComponentGetIsEnabled(controls))
+        self.g.simulate(5)
+        self.assertTrue(self.g.ComponentGetIsEnabled(ai))
+        self.assertTrue(self.g.ComponentGetIsEnabled(controls))
+        self.assertFalse(self.g.ComponentHasTag(ai, "witch_disabled_by_hold"))
+
+    def test_replacing_a_hold_keeps_disabled_components_and_player_controls_untouched(self):
+        id = self.g.ENEMIES[1]
+        active = self.g.EntityGetFirstComponent(id, "AnimalAIComponent")
+        dormant = self.g.EntityAddComponent2(id, "AnimalAIComponent", self.lua.table())
+        self.g.EntitySetComponentIsEnabled(id, dormant, False)
+        self.g.hold_creature(id, 2, "water")
+        self.g.hold_creature(self.g.PLAYER, 4, "sand")
+        self.g.simulate(2)
+        self.assertTrue(self.g.EntityGetFirstComponent(self.g.PLAYER, "ControlsComponent"))
+        self.g.hold_creature(id, 4, "water")
+        self.g.simulate(3)
+        self.assertFalse(self.g.ComponentGetIsEnabled(active))
+        self.g.simulate(2)
+        self.assertTrue(self.g.ComponentGetIsEnabled(active))
+        self.assertFalse(self.g.ComponentGetIsEnabled(dormant))
+
+    def test_the_hold_stays_on_its_parent_when_saved_ids_change(self):
+        id, other = self.g.ENEMIES[1], self.g.ENEMIES[2]
+        ai = self.g.EntityGetFirstComponent(id, "AnimalAIComponent")
+        hold = self.g.hold_creature(id, 3, "ribbon")
+        self.g.simulate(1)
+        self.g.effect_set(hold, "owner", other)
+        self.g.simulate(3)
+        self.assertTrue(self.g.ComponentGetIsEnabled(ai))
+        self.assertNotEqual(self.g.EntityGetTransform(id)[0], self.g.EntityGetTransform(other)[0])
+
+    def test_multiple_time_holds_share_the_longest_remaining_duration(self):
+        id = self.g.ENEMIES[1]
+        ai = self.g.EntityGetFirstComponent(id, "AnimalAIComponent")
+        self.g.hold_creature(id, 4, "time")
+        self.g.simulate(2)
+        self.g.hold_creature(id, 8, "time")
+        self.g.simulate(2)
+        self.g.hold_creature(id, 1, "time")
+        self.g.simulate(5)
+        self.assertFalse(self.g.ComponentGetIsEnabled(ai))
+        self.g.simulate(1)
+        self.assertTrue(self.g.ComponentGetIsEnabled(ai))
+
+
+class TimeStop(unittest.TestCase):
+    def setUp(self):
+        self.lua = world_runtime()
+        self.g = self.lua.globals()
+        self.shot = self.g.EntityGetWithTag("projectile")[1]
+        self.g.EntitySetTransform(self.shot, 80, -40)
+        self.proj = self.g.EntityGetFirstComponent(self.shot, "ProjectileComponent")
+        self.vel = self.g.EntityGetFirstComponent(self.shot, "VelocityComponent")
+
+    def tearDown(self):
+        self.assertEqual([], list(self.g.W.errors.values()))
+
+    def stop(self, frames):
+        effect = cast_page(self.lua, "time_stop", 80, -40)
+        self.g.effect_set(effect, "frames", frames)
+        return effect
+
+    def check_after(self, frames, lifetime, velocity):
+        self.g.simulate(frames)
+        self.assertEqual(lifetime, self.g.ComponentGetValue2(self.proj, "lifetime"))
+        self.assertEqual(velocity, self.g.ComponentGetValue2(self.vel, "mVelocity"))
+
+    def test_intersecting_circles_pause_once_and_release_once(self):
+        self.stop(6)
+        self.check_after(2, 500, (0, 0))
+        self.stop(9)
+        self.check_after(4, 500, (0, 0))
+        self.check_after(5, 500, (0, 0))
+        self.check_after(1, 499, (-60, 0))
+        self.assertEqual(0, len(self.g.EntityGetAllChildren(self.shot)))
+
+    def test_a_moving_circle_cannot_strand_a_shot(self):
+        self.g.ComponentSetValue2(self.vel, "mVelocity", -58.25, 30)
+        circle = self.stop(5)
+        self.check_after(2, 500, (0, 0))
+        self.g.EntitySetTransform(circle, 600, 150)
+        self.check_after(3, 500, (0, 0))
+        self.check_after(1, 499, (-58.25, 30))
+
+    def test_unlimited_lifetime_stays_unlimited(self):
+        self.g.ComponentSetValue2(self.proj, "lifetime", -1)
+        self.stop(5)
+        self.check_after(5, -1, (0, 0))
+        self.check_after(1, -1, (-60, 0))
+        self.assertTrue(self.g.EntityGetIsAlive(self.shot))
+
+    def test_own_shots_keep_flying(self):
+        self.g.ComponentSetValue2(self.proj, "mWhoShot", self.g.PLAYER)
+        self.stop(4)
+        self.check_after(4, 496, (-60, 0))
+
+    def test_a_saved_shot_with_the_legacy_marker_can_resume(self):
+        self.g.ComponentSetValue2(self.vel, "mVelocity", 0, 0)
+        self.g.EntityAddComponent2(self.shot, "VariableStorageComponent",
+                                   self.lua.table(name="witch_stopped", value_string="0.125,-90"))
+        self.stop(2)
+        self.check_after(3, 499, (0.125, -90))

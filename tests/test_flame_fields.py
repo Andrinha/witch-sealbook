@@ -364,6 +364,27 @@ class FlameFields(unittest.TestCase):
         self.assertEqual(len(emitters(lua, e)), 4)
         self.assert_clean(lua)
 
+    def test_a_renewed_pyreball_uses_the_new_ink_without_extra_lights(self):
+        lua = world_runtime()
+        g = lua.globals()
+        original = None
+        for ink, radii in (("clear:1", [12]), ("", [80]), ("gold:0.5", [80, 140]),
+                           ("gold:1", [80, 200]), ("clear:0.5,gold:0.5", [12, 200]), ("", [80, 200])):
+            with self.subTest(ink=ink):
+                ball = lua.execute("""
+                    local data = seal_page_data({named="pyreball", precision=1, stability=1}) .. ";ink=" .. (...)
+                    return cast_spell(PLAYER, parse_spell_data(data), 0,-40,1,0,60,-40,W.frame,nil)[1]
+                """, ink)
+                g.simulate(3)
+                original = original or ball
+                self.assertEqual(original, ball)
+                self.assertEqual(int("clear" in ink), g.effect_params(ball).hidden)
+                lights = g.EntityGetComponentIncludingDisabled(ball, "LightComponent")
+                self.assertEqual(radii, sorted(g.ComponentGetValue2(c, "radius") for c in lights.values()))
+                masks = g.EntityGetComponentIncludingDisabled(ball, "SpriteComponent", "witch_light_visibility")
+                self.assertEqual(len(radii), len(masks))
+                self.assertEqual([], list(g.W.errors.values()))
+
     def test_pyreball_size_renewal_changes_the_inlet_without_resetting_its_clock_or_pool(self):
         lua = world_runtime()
         e = cast_page(lua, "pyreball", 60)

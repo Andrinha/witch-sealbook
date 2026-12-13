@@ -10,7 +10,7 @@ local Z_OVER_GAME = -1100
 BookDraw = {}
 local D = BookDraw
 
-local gui
+local gui, press_at
 local widget_id = 0
 local ui_scale = 1 -- the book's design units -> gui units: the mod's "Book UI scale" setting
 local fit_cache = {}
@@ -21,8 +21,8 @@ function D.z( z )
 end
 
 -- every frame, before drawing: widgets need ids that stay the same from frame to frame, the images count from 1
-function D.begin( g )
-	gui = g
+function D.begin( g, press )
+	gui, press_at = g, press
 	widget_id = 1
 end
 function D.next_id()
@@ -64,9 +64,19 @@ function D.image( x, y, file, z, color, alpha, sx, sy )
 end
 
 -- a button in the book's units, its text scaled with it; 'z' as on the page (0 for the buttons over it)
-function D.button( id, x, y, label, z )
+function D.button( id, x, y, label, z, capture_press )
 	GuiZSetForNextWidget( gui, D.z( z ) )
-	return GuiButton( gui, id, x * ui_scale, y * ui_scale, label, ui_scale )
+	local pressed = GuiButton( gui, id, x * ui_scale, y * ui_scale, label, ui_scale )
+	if capture_press and press_at then
+		local _, _, hovered = GuiGetPreviousWidgetInfo( gui )
+		if hovered then press_at.button = id end
+	end
+	if not pressed then return false end
+	-- GuiButton fires on release. Dragging a stroke, lasso or corner onto a button is not a click.
+	if not press_at then return true end
+	if press_at.button then return press_at.button == id end
+	local w, h = D.text_dimensions( label )
+	return press_at[1] >= x - 2 and press_at[1] <= x + w + 2 and press_at[2] >= y - 2 and press_at[2] <= y + h + 2
 end
 
 function D.rect( x, y, w, h, color, z, alpha )

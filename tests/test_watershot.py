@@ -54,6 +54,20 @@ def book_pour(lua, key="book", legacy=False, tx=240, ty=-40):
 
 
 class Watershot(unittest.TestCase):
+    def test_the_stream_leaves_the_cloak_then_returns_to_the_book(self):
+        lua = world_runtime()
+        g = lua.globals()
+        cloak = cast_page(lua, "sasaran_cloak")
+        g.simulate(30)
+        count_water(lua)
+        book_pour(lua)
+        self.assertGreater(poured(lua)[0].x, 100)
+        g.EntityKill(cloak)
+        g.GlobalsSetValue("witch_notebook.remote", str(g.ENEMIES[1]))  # old save, ID reused
+        g.simulate(2)
+        self.assertLess(poured(lua)[0].x, 15)
+        self.assert_clean(lua)
+
     def assert_clean(self, lua):
         self.assertFalse(list(lua.eval("W.errors").values()))
 

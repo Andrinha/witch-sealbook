@@ -578,6 +578,10 @@ function dictionary_effect( element, form, floats )
 	if overrides and not overrides[form] and ( form == "dispersion" or form == "field" ) and DICTIONARY_LOOKS[element] then overrides = nil end
 	if overrides then
 		local effect = overrides[form] or overrides.burst or overrides.column
+		if floats and form == "levitation" and effect.carrier == "orb" then
+			-- The same native projectile can hang or fly. Do not change the shared Orb entry.
+			return { file = effect.file, carrier = "hover", at = "target", text = effect.text }
+		end
 		-- the game's projectiles: fly from the hand, hang at the target or stand around the caster
 		effect.carrier = effect.carrier or ( effect.at == "self" and "field" ) or ( effect.at == "target" and "cloud" ) or "bolt"
 		return effect

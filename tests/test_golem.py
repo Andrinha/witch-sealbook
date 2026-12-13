@@ -9,10 +9,11 @@ from harness import world_runtime, freeze_enemies
 GFX = "mods/witch_notebook/files/gfx/golem_"
 
 
-def summon(enemies=(), direction=1, ground=10):
+def summon(enemies=(), direction=1, ground=10, clear=False):
     """Cast the Golem standing at (0, ground - 4) with the enemies frozen at 'enemies'; returns lua, the effect."""
     lua = world_runtime()
     lua.globals().TEST_GROUND, lua.globals().TEST_DIR = ground, direction
+    lua.globals().TEST_CLEAR = clear
     lua.execute('''
         GROUND = TEST_GROUND
         EntitySetTransform(PLAYER, 0, GROUND - 4)
@@ -21,6 +22,7 @@ def summon(enemies=(), direction=1, ground=10):
     freeze_enemies(lua, list(enemies) + [(5000 + 100 * i, -5000) for i in range(3 - len(enemies))])
     effect = lua.execute('''
         local data = seal_page_data({named = "golem", precision = 1, stability = 1})
+        if TEST_CLEAR then data = data .. ";ink=clear:1" end
         return cast_spell(PLAYER, parse_spell_data(data), 0, GROUND - 8, TEST_DIR, 0, TEST_DIR * 200, GROUND - 8, W.frame, nil)[1]
     ''')
     return lua, effect
@@ -82,7 +84,7 @@ class Golem(unittest.TestCase):
         self.assertEqual(seen[seen.index("windup") + 1], "slam")
 
     def test_with_no_enemy_it_follows_the_caster(self):
-        lua, effect = summon()
+        lua, effect = summon(clear=True)  # a visible forbidden seal brings a guardian after 240 frames
         lua.execute("simulate(60); EntitySetTransform(PLAYER, 150, GROUND - 4); simulate(120)")
         x, _ = where(lua, effect)
         self.assertGreater(x, 100)
@@ -92,6 +94,19 @@ class Golem(unittest.TestCase):
         self.assertTrue(115 <= x <= 125, x)  # it stops a few steps short of them
         self.assertEqual(frame_of(lua, effect), "stand")
         self.assertFalse(list(lua.eval("W.hits").values()))
+        self.assert_clean(lua)
+
+    def test_a_visible_golem_seal_brings_a_guardian_the_golem_can_target(self):
+        lua, effect = summon()
+        lua.execute("simulate(60); EntitySetTransform(PLAYER, 150, GROUND - 4); simulate(180)")
+        self.assertEqual(frame_of(lua, effect), "stand")
+        lua.execute("simulate(2)")
+        g = lua.globals()
+        x, y = where(lua, effect)
+        target = g.nearest_creature(x, y - 12, 150, g.PLAYER)
+        self.assertEqual("data/entities/animals/necromancer_shop.xml", g.EntityGetFilename(target))
+        lua.execute("simulate(120)")
+        self.assertIn(target, [hit.id for hit in g.W.hits.values()])
         self.assert_clean(lua)
 
     def test_it_faces_the_way_it_goes(self):

@@ -48,7 +48,9 @@ MODES.phantasm = function( e, p, age )
 	local owner, x, y = effect_follow( e, p, -20 )
 	if not owner or done( e, p, age ) then return end
 	effect_fire_loop( e, true )
-	if age == 0 and not EntityGetFirstComponent( e, "LightComponent" ) then light( e, 120, 170, 255, 120 ) end
+	if age == 0 and not effect_find_light( e, "witch_phantasm_light", 120, 170, 255 ) then
+		ComponentAddTag( light( e, 120, 170, 255, 120 ), "witch_phantasm_light" )
+	end
 	fx_flame_ball( x, y, 6, age, true, 0.9 )
 	if age % 15 == 0 then
 		for _, id in ipairs( creatures_in( x, y, 70, owner ) ) do push_from( id, x, y, 70 ) end
@@ -68,8 +70,8 @@ MODES.pour = function( e, p, age )
 	end
 	local x, y = EntityGetTransform( owner )
 	-- Sasaran's Cloak: the water comes out of the cloak
-	local remote = tonumber( GlobalsGetValue( "witch_notebook.remote", "0" ) ) or 0
-	if remote > 0 and EntityGetIsAlive( remote ) then x, y = EntityGetTransform( remote ); y = y + 4 end
+	local remote = effect_remote( owner )
+	if remote then x, y = EntityGetTransform( remote ); y = y + 4 end
 	y = y - 4
 	local dx, dy, far = p.dx or 1, p.dy or 0, 1
 	if held then
@@ -144,16 +146,22 @@ end
 
 -- Pegasus Carriage: a long level flight - endless levitation and little weight; feathers fly behind
 MODES.pegasus = function( e, p, age )
+	local parent = EntityGetParent( e )
+	if parent ~= 0 then p.owner = parent end -- older auras were separate entities
 	local owner, x, y = effect_follow( e, p )
 	if not owner then return end
-	local platforming = EntityGetFirstComponent( owner, "CharacterPlatformingComponent" )
+	local platforming = EntityGetFirstComponentIncludingDisabled( owner, "CharacterPlatformingComponent" )
 	if age >= p.frames then
-		if platforming and ( p.gravity or 0 ) > 0 then ComponentSetValue2( platforming, "pixel_gravity", p.gravity ) end
+		if platforming and p.gravity then
+			-- Leave a later change by another effect alone.
+			local current = ComponentGetValue2( platforming, "pixel_gravity" )
+			if math.abs( current - p.gravity * 0.3 ) < 0.001 then ComponentSetValue2( platforming, "pixel_gravity", p.gravity ) end
+		end
 		EntityKill( e )
 		return
 	end
 	if age == 0 then effect_sound( "gust", x, y ) end
-	if age == 0 and platforming then
+	if not p.gravity and platforming then
 		p.gravity = ComponentGetValue2( platforming, "pixel_gravity" )
 		effect_set( e, "gravity", p.gravity )
 		ComponentSetValue2( platforming, "pixel_gravity", p.gravity * 0.3 )
@@ -361,7 +369,7 @@ MODES.cookpot = function( e, p, age )
 		effect_sound( "magic", x, y )
 		local parts = {}
 		for id, n in pairs( ( contents( item ) ) ) do parts[#parts + 1] = id .. ":" .. n end
-		effect_set( e, "item", item )
+		effect_bind( e, "item", item )
 		effect_set( e, "snapshot", table.concat( parts, "," ) )
 		return
 	end
@@ -598,7 +606,7 @@ MODES.walk_liquid = function( e, p, age )
 	if wet and not solid and cd then
 		local vx, vy = ComponentGetValue2( cd, "mVelocity" )
 		if vy > 0 then ComponentSetValue2( cd, "mVelocity", vx, 0 ) end
-		if wy < y + 4 then EntitySetTransform( owner, x, wy - 4 ) end
+		if wy < y + 4 then effect_reposition( owner, x, wy - 4 ) end
 		if age % 3 == 0 then
 			fx_dot( x - 4, wy, fx_color( "water", 0.8 ), -15, 0, 0.3 )
 			fx_dot( x + 4, wy, fx_color( "water", 0.8 ), 15, 0, 0.3 )

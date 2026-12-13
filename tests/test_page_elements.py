@@ -41,6 +41,37 @@ class Reading(unittest.TestCase):
         res = self.lua.eval("read_spell")(fx.lua_strokes(self.lua, strokes))
         return res[0] if isinstance(res, tuple) else res
 
+    def marked_page(self, key, kind, reading):
+        """Mark the page's actual sigil using an alternative offered by the book, leaving its outline identical."""
+        g = self.lua.globals()
+        entry = g.GRIMOIRE_BY_KEY[key]
+        own = g.seal_page_sigil(entry)
+        part = next(p for p in g.GRIMOIRE_PARTS[key].split(";") if p.startswith(f"sigil:{own}:"))
+        # grimoire_strokes caches the book's drawings. Only the player's copy can be marked.
+        strokes = self.lua.table_from([self.lua.table_from(list(line.values())) for line in g.grimoire_strokes(entry).values()])
+        lines = [strokes[int(i)] for i in part.split(":")[3].split(",")]
+        offered = g.seal_mark_readings(strokes, self.lua.table_from(lines), 8)
+        self.assertIn((kind, reading), [(item.kind, item.key) for item in offered.values()])
+        mark = self.lua.table_from({"kind": kind, "key": reading})
+        for line in lines:
+            line.mark = mark
+        result = g.read_spell(strokes)
+        return result[:2] if isinstance(result, tuple) else (result, None)
+
+    def test_explicit_sigil_wins_over_the_exact_outline_even_on_the_saved_page(self):
+        for key, element, named in (("pyreball", "flicker", None), ("flame_shot", "flicker", "flame_shot"),
+                                    ("watershot", "sand", "watershot"), ("pyreball", "fire", "pyreball")):
+            with self.subTest(key=key, element=element):
+                spell, error = self.marked_page(key, "sigil", element)
+                self.assertIsNotNone(spell, error)
+                self.assertEqual((element, named), (spell.element, spell.named))
+                self.assertTrue(self.lua.globals().seal_page_data(spell).startswith(f"element={element};"))
+
+    def test_marking_the_only_sigil_as_a_sign_cannot_cast_the_old_page(self):
+        spell, error = self.marked_page("pyreball", "sign", "convergence")
+        self.assertIsNone(spell)
+        self.assertEqual("No element sigil", error)
+
     def test_every_page_round_another_sigil(self):
         lua = self.lua
         by_key, sigils = lua.eval("GRIMOIRE_BY_KEY"), lua.eval("DICTIONARY_SIGILS")

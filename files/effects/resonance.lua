@@ -188,22 +188,16 @@ MODES.fissure = function( e, p, age, x, y )
 	effect_set( e, "run", run )
 	if age == 0 then convert_around( e, GRINDS.from, GRINDS.to, 5, 3 ) end
 	fx_dot( nx, gy - 1, effect_color( "earth", 0.2 ), -dir * 10, -Random( 30, 80 ), 0.4, 80 )
-	local hit = {}
-	for id in effect_text( p.hit ):gmatch( "%d+" ) do hit[tonumber( id )] = true end
-	local struck = false
+	local hit, struck = effect_targets( p.hit ), false
 	for _, id in ipairs( creatures_in( nx, gy - 8, 12, p.owner ) ) do
-		if not hit[id] then
-			hit[id], struck = true, true
+		if not effect_has_target( hit, id ) then
+			hit[effect_link( id )], struck = true, true
 			local ex, ey = EntityGetTransform( id )
 			seal_damage( id, 0.35 * ( p.power or 1 ), effect_damage_kind( p.element ), p.owner, ex, ey )
 			push_creature( id, dir * 30, -180 )
 		end
 	end
-	if struck then
-		local ids = {}
-		for id in pairs( hit ) do ids[#ids + 1] = id end
-		effect_set( e, "hit", table.concat( ids, "," ) )
-	end
+	if struck then effect_save_targets( e, "hit", hit ) end
 end
 
 -- Limpet: stuck to a creature (p.target, at p.dx, p.dy from it) or where it ended, it ticks, then bursts in a wave of its

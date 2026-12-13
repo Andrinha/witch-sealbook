@@ -97,6 +97,36 @@ local function halo( x, y, r, age, alpha, top, bottom )
 	end
 end
 
+-- Each effect reuses its own point lights by position in the list. Never save
+-- component IDs or allocate a new light for every target ever marked by a tracer.
+local POINT = "witch_light_point"
+local BEAM = { _tags = POINT, update_properties = true, radius = 0, r = 255, g = 245, b = 200, fade_out_time = 0.8 }
+local STONE = { _tags = POINT, update_properties = true, radius = 0, r = 190, g = 255, b = 170, fade_out_time = 0.5 }
+local TRACER = { _tags = POINT, update_properties = true, radius = 0, r = 255, g = 240, b = 180, fade_out_time = 0.5 }
+
+local function point_lights( e, style )
+	local lights = EntityGetComponentIncludingDisabled( e, "LightComponent", POINT )
+	if lights and #lights > 0 then return lights end
+	-- Older saves have untagged lights. Recognize this mode's color without
+	-- adopting the illumination added by golden ink.
+	lights = {}
+	for _, c in ipairs( EntityGetComponentIncludingDisabled( e, "LightComponent" ) or {} ) do
+		if ComponentGetValue2( c, "r" ) == style.r and ComponentGetValue2( c, "g" ) == style.g
+			and ComponentGetValue2( c, "b" ) == style.b then
+			ComponentAddTag( c, POINT )
+			lights[#lights + 1] = c
+		end
+	end
+	return lights
+end
+
+local function set_point( e, lights, i, style, dx, dy, radius )
+	local c = lights[i] or EntityAddComponent2( e, "LightComponent", style )
+	ComponentSetValue2( c, "offset_x", dx )
+	ComponentSetValue2( c, "offset_y", dy )
+	ComponentSetValue2( c, "radius", radius )
+end
+
 MODES.column = function( e, p, age, x, y )
 	if done( e, p, age ) then return end
 	-- Direction is captured at cast time; without an aim vector the column stands upright.
@@ -110,26 +140,15 @@ MODES.column = function( e, p, age, x, y )
 		return length
 	end
 	local length = lit_length( bx, by, height )
-	if effect_text( p.lights ) == "" then
-		local lights = {}
-		for h = 0, p.height, 60 do
-			local comp = EntityAddComponent2( e, "LightComponent", { radius = 0,
-				r = 255, g = 245, b = 200, fade_out_time = 0.8 } )
-			lights[#lights + 1] = string.format( "%d,%d", comp, h )
-		end
-		p.lights = table.concat( lights, ";" )
-		effect_set( e, "lights", p.lights )
-		effect_sound( "beam", x, y )
-	end
+	if age == 0 then effect_sound( "beam", x, y ) end
+	local lights = point_lights( e, BEAM )
 	local fade = math.min( 1, ( p.frames - age ) / 30 )
 	local width = p.ancient == 1 and 5 or 2.5
 	-- Update every frame so turning or newly blocked beams leave no lit masks
 	-- along the previous path. Visibility follows these offsets in run.lua.
-	for comp, h in effect_text( p.lights ):gmatch( "(%d+),(%d+)" ) do
-		comp, h = tonumber( comp ), tonumber( h )
-		ComponentSetValue2( comp, "offset_x", bx + dx * h - x )
-		ComponentSetValue2( comp, "offset_y", by + dy * h - y )
-		ComponentSetValue2( comp, "radius", length > 0 and h <= length and fade * 80 or 0 )
+	for h = 0, p.height, 60 do
+		set_point( e, lights, h / 60 + 1, BEAM, bx + dx * h - x, by + dy * h - y,
+			length > 0 and h <= length and fade * 80 or 0 )
 	end
 	if length <= 0 then return end
 	for k = -2, 2 do
@@ -287,20 +306,19 @@ MODES.glowpath = function( e, p, age, x, y )
 			if not gx then break end
 			local sx, sy = math.floor( px + 0.5 ), math.floor( gy - 0.5 )
 			py = gy - 6
-			local comp = EntityAddComponent2( e, "LightComponent", { radius = 0, r = 190, g = 255, b = 170,
-				offset_x = sx - x, offset_y = sy - y - 2, fade_out_time = 0.5 } )
-			stones[#stones + 1] = string.format( "%d,%d,%d", sx, sy, comp )
+			stones[#stones + 1] = string.format( "%d,%d", sx, sy )
 		end
-		effect_set( e, "stones", table.concat( stones, ";" ) )
 		p.stones = table.concat( stones, ";" )
+		effect_set( e, "stones", p.stones )
 		effect_sound( "grow", x, y )
 	end
 	if done( e, p, age ) then return end
 	if age % 4 ~= 0 then return end
-	local i = 0
-	for sx, sy, comp in effect_text( p.stones ):gmatch( "(-?%d+),(-?%d+),(%d+)" ) do
+	local lights, i = point_lights( e, STONE ), 0
+	-- Ignore the third field (a component ID) written by earlier versions.
+	for sx, sy in effect_text( p.stones ):gmatch( "(-?%d+),(-?%d+)[^;]*" ) do
 		i = i + 1
-		sx, sy, comp = tonumber( sx ), tonumber( sy ), tonumber( comp )
+		sx, sy = tonumber( sx ), tonumber( sy )
 		local pressed = false
 		for _, id in ipairs( EntityGetInRadiusWithTag( sx, sy, 18, "mortal" ) or {} ) do
 			local ix, iy = EntityGetTransform( id )
@@ -315,7 +333,7 @@ MODES.glowpath = function( e, p, age, x, y )
 			effect_set( e, "lit" .. i, age )
 		end
 		local fade = math.max( 0, 1 - ( age - last ) / 180 )
-		ComponentSetValue2( comp, "radius", fade * 45 )
+		set_point( e, lights, i, STONE, sx - x, sy - y - 2, fade * 45 )
 		fx_line( sx - 4, sy - 1, sx + 4, sy - 1, effect_color( "light", 0.2, 0.08 + fade * 0.65 ), 1, 0.1 )
 		if fade > 0 then fx_dot( sx + Random( -3, 3 ), sy - 2, effect_color( "light", 0.6, fade ), 0, -4, 0.4 ) end
 	end
@@ -376,7 +394,8 @@ MODES.tracer = function( e, p, age )
     EntitySetTransform( e, x, y )
     local fade = math.min( 1, ( p.frames - age ) / 30 )
     -- Reset lights when a target dies or leaves the group.
-    for _, comp in ipairs( EntityGetComponent( e, "LightComponent" ) or {} ) do ComponentSetValue2( comp, "radius", 0 ) end
+    local lights = point_lights( e, TRACER )
+    for i = #nodes + 1, #lights do ComponentSetValue2( lights[i], "radius", 0 ) end
     local owner = effect_owner( p )
     if owner then
         local inv = EntityGetFirstComponentIncludingDisabled( owner, "Inventory2Component" )
@@ -389,7 +408,7 @@ MODES.tracer = function( e, p, age )
     local links = {}
     for i, a in ipairs( nodes ) do
         if a.id then
-            effect_point_light( e, "fragment_" .. tostring( a.id ), a.x, a.y, 45 * fade )
+            set_point( e, lights, i, TRACER, a.x - x, a.y - y, 45 * fade )
             orb( a.x, a.y, 2, age, fade * 0.6 )
         end
         for j = i + 1, #nodes do

@@ -44,8 +44,11 @@ function GuiImage( g, id, x, y, file, alpha, sx, sy )
     push( { kind = "image", x = x, y = y, file = file, alpha = alpha or 1, sx = sx, sy = sy } )
 end
 function GuiText( g, x, y, text, scale ) push( { kind = "text", x = x, y = y, text = text, scale = scale or 1 } ) end
-function GuiButton( g, id, x, y, text ) push( { kind = "text", x = x, y = y, text = text } ); return buttons[id] == true end
-function GuiGetTextDimensions( g, t, scale ) return py_text_width( t ) * ( scale or 1 ), 9 end
+function GuiButton( g, id, x, y, text, scale )
+    push( { kind = "text", x = x, y = y, text = text, scale = scale or 1 } )
+    return buttons[id] == true
+end
+function GuiGetTextDimensions( g, t, scale ) return py_text_width( t ) * ( scale or 1 ), 9 * ( scale or 1 ) end
 local names, nid = {}, 0
 function ModImageMakeEditable( f, w, h )
     if names[f] then return names[f], w, h end

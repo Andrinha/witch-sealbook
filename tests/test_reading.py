@@ -274,6 +274,68 @@ class ReadingInTheBook(unittest.TestCase):
         self.assertEqual("", G.globals["witch_notebook.seal_1_draft"])
         self.assertEqual("1", G.globals["witch_notebook.active"])
 
+    def test_explicit_page_selection_wins_over_a_pending_reading(self):
+        for grimoire in (False, True):
+            with self.subTest(grimoire=grimoire):
+                lua, G = runtime(grimoire=True)
+                G.book_set_owned("book")
+                G.globals["witch_notebook.pending_sheets"] = "watershot:ink;"
+                R.open_book(G, to_blank=False)
+                drawing, closing, _ = fire_seal(lua, 3)
+                pen(G, R.RIGHT_X, drawing + [closing])
+                if grimoire:
+                    G.settings["witch_notebook.full_grimoire"] = True
+                    R.press_button(G, 900007)
+                R.click(G, R.LEFT_X + 90, R.PAGE_Y + 90)
+                self.assertEqual(1, waiting(lua))
+                self.assertEqual("1", G.globals["witch_notebook.seal_2_keep_selection"])
+                selected = G.globals["witch_notebook.active_spell"]
+                self.assertIn("named=", selected)
+                settle(lua, G)
+                self.assertEqual(2, R.seal_count(G))
+                self.assertEqual(selected, G.globals["witch_notebook.active_spell"])
+                self.assertEqual("0" if grimoire else "1", G.globals["witch_notebook.active"])
+                self.assertEqual("", G.globals["witch_notebook.seal_2_keep_selection"])
+
+    def test_an_unchanged_seal_put_back_keeps_a_new_grimoire_selection(self):
+        lua, G = runtime(slow=False, grimoire=True)
+        R.open_book(G)
+        drawing, closing, _ = fire_seal(lua, 3)
+        pen(G, R.LEFT_X, drawing + [closing])
+        R.press_button(G, 900009)  # eraser, pressed on empty paper
+        R.click(G, R.LEFT_X + 25, R.PAGE_Y + 25)
+        self.assertEqual("1", page(lua, 1).draft)
+        G.settings["witch_notebook.full_grimoire"] = True
+        R.press_button(G, 900007)
+        R.click(G, R.LEFT_X + 90, R.PAGE_Y + 90)
+        selected = G.globals["witch_notebook.active_wiki"]
+        self.assertTrue(selected)
+        R.toggle_book(G)
+        self.assertEqual("", page(lua, 1).draft)
+        self.assertEqual(selected, G.globals["witch_notebook.active_wiki"])
+        self.assertIn("named=" + selected, G.globals["witch_notebook.active_spell"])
+
+    def test_equal_counts_cannot_put_the_old_spell_back_on_a_different_drawing(self):
+        lua, G = runtime(slow=False)
+        R.open_book(G)
+        drawing, closing, _ = fire_seal(lua, 3)
+        pen(G, R.LEFT_X, drawing + [closing])
+        R.press_button(G, 900009)
+        R.click(G, R.LEFT_X + 25, R.PAGE_Y + 25)
+        draft = page(lua, 1)
+        lines, points = len(draft.strokes), draft.point_count
+        view, _ = G.notebook_view()
+        R.click(G, view.panel.x + 6, view.panel.y + 5)
+        R.press_button(G, CLEAR)
+        length, extra = divmod(points, lines)
+        pen(G, R.LEFT_X, [[(30, 40 + i * 6), (29 + length + (i < extra), 40 + i * 6)] for i in range(lines)])
+        self.assertEqual((lines, points), (len(draft.strokes), draft.point_count))
+        self.assertFalse(G.seal_ring_closed(draft.strokes))
+        R.toggle_book(G)
+        self.assertEqual("1", page(lua, 1).draft)
+        self.assertEqual("1", G.globals["witch_notebook.seal_1_draft"])
+        self.assertEqual("0", G.globals["witch_notebook.active"])
+
     def test_the_book_shut_while_reading(self):
         lua, G = runtime()
         R.open_book(G)
@@ -451,9 +513,15 @@ class ReadingSpreadOverFrames(unittest.TestCase):
             self.assertEqual(1, G.read_page(lua.table_from(e["strokes"])))
         at_once = [G.got[len(seals) + i + 1] for i in range(len(seals))]
         G.GameGetRealWorldTimeSinceStarted = slow
-        for e, a, b in zip(seals, sliced, at_once):
+        for e, a, b, frames in zip(seals, sliced, at_once, steps):
             self.assertEqual(b, a, e["name"])
-        self.assertGreater(min(steps), 3)
+            # An open outer ring can fail before any symbol templates are compared. Closed drawings still
+            # need to yield to the game, including those that fail during symbol recognition.
+            if a.startswith("fails: The ring is not closed"):
+                strokes = lua.table_from([G.strokes_decode(line)[1] for line in e["strokes"]])
+                self.assertFalse(G.seal_ring_closed(strokes), e["name"])
+            else:
+                self.assertGreater(frames, 3, e["name"])
 
     def test_frames_stay_short(self):
         # the slowest drawing from the game, read with the real clock: the book open, no frame takes long

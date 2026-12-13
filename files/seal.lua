@@ -105,26 +105,27 @@ end
 -- How much a set of strokes looks like a ring: nil if it is too small or not round. A ring may be drawn
 -- in several arcs (lifting the pen); it is closed when its points go all the way around, leaving no
 -- gap wider than MAX_GAP_ANGLE.
-local function ring_info( strokes, min_size )
-	local b = bbox( strokes )
+local function ring_info( strokes, min_size, bounds )
+	local b = bounds or bbox( strokes )
 	if b.size < ( min_size or MIN_RING_SIZE ) then return nil end
 	local sum, sum_sq, n = 0, 0, 0
+	local nearest, farthest = math.huge, 0
 	for _, stroke in ipairs( strokes ) do
+		local arc_sum = 0
 		for _, p in ipairs( stroke ) do
 			local r = math.sqrt( ( p.x - b.cx ) ^ 2 + ( p.y - b.cy ) ^ 2 )
 			sum = sum + r; sum_sq = sum_sq + r * r; n = n + 1
+			arc_sum = arc_sum + r
 		end
+		local radius = arc_sum / #stroke
+		nearest, farthest = math.min( nearest, radius ), math.max( farthest, radius )
 	end
-	if n < 10 then return nil end
+	if n < RING_BINS * MIN_OPEN_TURN then return nil end
 	local mean = sum / n
 	local std = math.sqrt( math.max( sum_sq / n - mean * mean, 0 ) )
 	if mean <= 0 or std / mean > MAX_ROUNDNESS then return nil end
 	-- every arc must lie on the ring itself, not a symbol inside filling its gap
-	for _, stroke in ipairs( strokes ) do
-		local arc_sum = 0
-		for _, p in ipairs( stroke ) do arc_sum = arc_sum + math.sqrt( ( p.x - b.cx ) ^ 2 + ( p.y - b.cy ) ^ 2 ) end
-		if math.abs( arc_sum / #stroke - mean ) > ARC_OFF_RING * mean then return nil end
-	end
+	if math.max( mean - nearest, farthest - mean ) > ARC_OFF_RING * mean then return nil end
 
 	-- which directions around the center the points cover
 	local bins, covered = {}, 0
@@ -192,10 +193,10 @@ local ASSEMBLE_OFF = 0.1  -- a piece lies this close to the circle's line, all o
 local ASSEMBLE_MIN = 0.25 -- ... and is this big at least (share of the radius): a sign's base by the line is no piece
 -- the strokes (indices) on the line of the circle 'c': all their points close to it, touching nothing that isn't (a sign's
 -- base on the line touches its stem)
-local function on_circle( strokes, c, sizes, min_size )
+local function on_circle( strokes, c, boxes, min_size )
 	local on, parts = {}, {}
 	for i, stroke in ipairs( strokes ) do
-		if #stroke >= 2 and sizes[i] >= ( min_size or ASSEMBLE_MIN * c.r ) then
+		if #stroke >= 2 and boxes[i].size >= ( min_size or ASSEMBLE_MIN * c.r ) then
 			on[i] = true
 			for _, p in ipairs( stroke ) do
 				if math.abs( math.sqrt( ( p.x - c.x ) ^ 2 + ( p.y - c.y ) ^ 2 ) - c.r ) > ASSEMBLE_OFF * c.r then on[i] = nil; break end
@@ -203,10 +204,10 @@ local function on_circle( strokes, c, sizes, min_size )
 		end
 	end
 	for i in pairs( on ) do
-		local b = bbox( { strokes[i] } )
+		local b = boxes[i]
 		for j, other in ipairs( strokes ) do
 			if on[j] == nil and #other > 0 then
-				local o = bbox( { other } )
+				local o = boxes[j]
 				if o.minx <= b.maxx + TOUCH and o.maxx >= b.minx - TOUCH and o.miny <= b.maxy + TOUCH and o.maxy >= b.miny - TOUCH
 					and strokes_touch( strokes[i], other ) then
 					parts[i] = false
@@ -222,14 +223,7 @@ local function on_circle( strokes, c, sizes, min_size )
 	return out
 end
 
-local function stroke_sizes( strokes )
-	local sizes = {}
-	for i, stroke in ipairs( strokes ) do sizes[i] = bbox( { stroke } ).size end
-	return sizes
-end
-
-local function assemble_ring( strokes, seeds )
-	local sizes = stroke_sizes( strokes )
+local function assemble_ring( strokes, seeds, boxes )
 	local open, open_parts
 	for _, seed in ipairs( seeds ) do
 		local set = {}
@@ -238,7 +232,7 @@ local function assemble_ring( strokes, seeds )
 		for _ = 1, 3 do
 			if not c or c.r < MIN_RING_SIZE / 2 then break end
 			-- repairs can be shorter than a sign's base; touching a stem still keeps that base out of the ring
-			local parts = on_circle( strokes, c, sizes, TOUCH )
+			local parts = on_circle( strokes, c, boxes, TOUCH )
 			if #parts == 0 then break end
 			local pset = {}
 			for k, i in ipairs( parts ) do pset[k] = strokes[i] end
@@ -251,44 +245,156 @@ local function assemble_ring( strokes, seeds )
 	return nil, nil, open, open_parts
 end
 
--- The ring: the biggest round stroke, or up to four big arcs that together make a round ring, or many pieces that do
-local function find_ring( strokes )
-	local arcs = {}
-	for i, stroke in ipairs( strokes ) do
-		if bbox( { stroke } ).size >= MIN_ARC_SIZE then arcs[#arcs + 1] = i end
+-- The pen usually appends one stroke. Remember only successful candidates
+-- from the previous search on this page, not every combination we rejected.
+-- A weak key lets a discarded drawing take its history with it.
+local ring_history = setmetatable( {}, { __mode = "k" } )
+
+local function arc_history( strokes, arcs )
+	if #arcs < 6 then return end
+	local old = ring_history[strokes]
+	local points = {}
+	for _, i in ipairs( arcs ) do
+		local line = strokes[i]
+		points[#points + 1], points[#points + 2] = i, #line
+		for _, p in ipairs( line ) do points[#points + 1], points[#points + 2] = p.x, p.y end
 	end
-	local best, best_parts, open_ring, open_r, open_best, open_parts
-	local opens = {}
-	local function try( parts )
-		local set = {}
-		for k, i in ipairs( parts ) do set[k] = strokes[i] end
-		local info = ring_info( set )
-		if not info then return end
-		if info.closed then
-			-- a ring whole in fewer strokes stays the ring: a line near it taken along would only shift it (a spoke out to a
-			-- small seal lies about as far from the middle as the ring)
-			local wins = not best
-			if best and #parts == #best_parts then wins = info.r > best.r end
-			if best and #parts > #best_parts then wins = info.r > best.r * MORE_ARCS_RING end
-			if best and #parts < #best_parts then wins = info.r * MORE_ARCS_RING >= best.r end
-			if wins then best, best_parts = info, parts end
-		else
-			open_ring = true
-			open_r = math.max( open_r or 0, info.r )
-			if not open_best or info.r > open_best.r then open_best, open_parts = info, parts end
-			opens[#opens + 1] = { r = info.r, parts = parts }
+	-- An erasure, a changed point or a reordered arc invalidates the search,
+	-- even when the number of points is unchanged. Short repairs and symbols
+	-- are checked afresh against the chosen ring below.
+	if old then
+		for i, v in ipairs( old.points ) do
+			if points[i] ~= v then old = nil; break end
 		end
 	end
-	for a = 1, #arcs do
-		try( { arcs[a] } )
-		for b = a + 1, #arcs do
-			try( { arcs[a], arcs[b] } )
-			for c = b + 1, #arcs do
-				try( { arcs[a], arcs[b], arcs[c] } )
-				for d = c + 1, #arcs do try( { arcs[a], arcs[b], arcs[c], arcs[d] } ) end
+	return { points = points, count = #arcs, hits = {} }, old
+end
+
+local function earlier( a, b )
+	for i = 1, 4 do
+		if a[i] ~= b[i] then return ( a[i] or 0 ) < ( b[i] or 0 ) end
+	end
+	return false
+end
+
+local function scan_arcs( strokes, arcs, boxes, visit )
+	local history, old = arc_history( strokes, arcs )
+	local first, next_old = old and old.count + 1 or 1, 1
+	-- A repair needs only the largest open ring. If many small pieces
+	-- later close it, the largest open ring with any other stroke matters.
+	-- Keep one maximum per stroke instead of every open combination.
+	local open, open_parts, radii = nil, nil, {}
+	if old then
+		open, open_parts = old.open, old.parts
+		for i, r in pairs( old.radii ) do radii[i] = r end
+	end
+	local function accept( info, parts )
+		visit( info, parts )
+		-- Bound the cache even on a page filled with overlapping circles.
+		if history then
+			if #history.hits >= 512 then history = nil
+			else history.hits[#history.hits + 1] = { info = info, parts = parts } end
+		end
+	end
+	-- Compare old and new candidates in the original order, including ties.
+	local function replay( before )
+		while old and old.hits[next_old] do
+			local hit = old.hits[next_old]
+			if before and not earlier( hit.parts, before ) then break end
+			accept( hit.info, hit.parts )
+			next_old = next_old + 1
+		end
+	end
+	-- A candidate's mean squared radius is cheap to compute from the
+	-- centroids and variances of its arcs. The mean radius of each arc is
+	-- between its centroid distance and its RMS radius. Reject only sets
+	-- that cannot pass the same roundness and radius tests in ring_info.
+	local low = ( 1 - ARC_OFF_RING ) ^ 2 / ( 1 + MAX_ROUNDNESS ^ 2 )
+	local high = ( 1 + ARC_OFF_RING ) ^ 2
+	local bounds, set, indices = {}, {}, {}
+	local work = 0
+	local function try( a, b, c, d )
+		if recognizer_pause then
+			work = work + 1
+			if work == 64 then work = 0; recognizer_pause( 2 ) end
+		end
+		indices[1], indices[2], indices[3], indices[4] = a, b, c, d
+		local left, top, right, bottom, n = math.huge, math.huge, -math.huge, -math.huge, 0
+		for _, i in ipairs( indices ) do
+			local box = boxes[i]
+			left, top = math.min( left, box.minx ), math.min( top, box.miny )
+			right, bottom = math.max( right, box.maxx ), math.max( bottom, box.maxy )
+			n = n + box.n
+		end
+		local size = math.max( right - left, bottom - top )
+		if size < MIN_RING_SIZE or n < RING_BINS * MIN_OPEN_TURN then return end
+		local cx, cy = ( left + right ) / 2, ( top + bottom ) / 2
+		local sum, min_sq, max_center = 0, math.huge, 0
+		for _, i in ipairs( indices ) do
+			local box = boxes[i]
+			local center = ( box.mx - cx ) ^ 2 + ( box.my - cy ) ^ 2
+			local sq = center + box.variance
+			sum = sum + sq * box.n
+			min_sq, max_center = math.min( min_sq, sq ), math.max( max_center, center )
+		end
+		if min_sq + 1e-6 < low * sum / n or max_center > high * sum / n + 1e-6 then return end
+		bounds.cx, bounds.cy, bounds.size = cx, cy, size
+		set[1], set[2], set[3], set[4] = strokes[a], strokes[b], strokes[c], strokes[d]
+		local info = ring_info( set, nil, bounds )
+		if not info then return end
+		if not info.closed then
+			if not open or info.r > open.r or ( info.r == open.r and earlier( indices, open_parts ) ) then
+				open, open_parts = info, { a, b, c, d }
+			end
+			for _, i in ipairs( indices ) do radii[i] = math.max( radii[i] or 0, info.r ) end
+			return
+		end
+		local parts = { a, b, c, d }
+		replay( parts )
+		accept( info, parts )
+	end
+	if first <= #arcs then
+		for a = 1, #arcs do
+			if a >= first then try( arcs[a] ) end
+			for b = a + 1, #arcs do
+				if b >= first then try( arcs[a], arcs[b] ) end
+				for c = b + 1, #arcs do
+					if c >= first then try( arcs[a], arcs[b], arcs[c] ) end
+					for d = math.max( first, c + 1 ), #arcs do try( arcs[a], arcs[b], arcs[c], arcs[d] ) end
+				end
 			end
 		end
 	end
+	replay()
+	if history then history.open, history.parts, history.radii = open, open_parts, radii end
+	ring_history[strokes] = history
+	return open, open_parts, radii
+end
+
+-- The ring: the biggest round stroke, or up to four big arcs that together make a round ring, or many pieces that do
+local function find_ring( strokes )
+	local arcs, boxes = {}, {}
+	for i, stroke in ipairs( strokes ) do
+		local b = bbox( { stroke } )
+		boxes[i] = b
+		if b.size >= MIN_ARC_SIZE then
+			arcs[#arcs + 1] = i
+			local x, y, sq = 0, 0, 0
+			for _, p in ipairs( stroke ) do x, y, sq = x + p.x, y + p.y, sq + p.x * p.x + p.y * p.y end
+			b.mx, b.my, b.n = x / #stroke, y / #stroke, #stroke
+			b.variance = math.max( 0, sq / #stroke - b.mx ^ 2 - b.my ^ 2 )
+		end
+	end
+	local best, best_parts
+	local open_best, open_parts, radii = scan_arcs( strokes, arcs, boxes, function( info, parts )
+		-- A ring whole in fewer strokes stays the ring. A spoke near it would only shift it.
+		local wins = not best
+		if best and #parts == #best_parts then wins = info.r > best.r end
+		if best and #parts > #best_parts then wins = info.r > best.r * MORE_ARCS_RING end
+		if best and #parts < #best_parts then wins = info.r * MORE_ARCS_RING >= best.r end
+		if wins then best, best_parts = info, parts end
+	end )
+	local open_ring, open_r = open_best and true, open_best and open_best.r
 	-- a small gap closed with a short line: strokes too small to be arcs of their own close the biggest open ring when
 	-- they lie on its line
 	if open_best and ( not best or open_best.r > best.r * OUTER_RING ) then
@@ -298,7 +404,7 @@ local function find_ring( strokes )
 			used[i] = true
 		end
 		for i, stroke in ipairs( strokes ) do
-			local size = bbox( { stroke } ).size
+			local size = boxes[i].size
 			-- it bridges at least half of the gap: a bit of a symbol near the ring is no closing line
 			if not used[i] and #stroke >= 2 and size < MIN_ARC_SIZE and size >= 0.5 * open_best.gap * open_best.r then
 				local on = true
@@ -332,12 +438,12 @@ local function find_ring( strokes )
 		end
 		local by_size = {}
 		for k, i in ipairs( arcs ) do by_size[k] = i end
-		table.sort( by_size, function( a, c ) return bbox( { strokes[a] } ).size > bbox( { strokes[c] } ).size end )
+		table.sort( by_size, function( a, c ) return boxes[a].size > boxes[c].size end )
 		if #by_size >= 2 then seeds[#seeds + 1] = { parts = { by_size[1], by_size[2] } } end
 		-- a ring made entirely of short pieces has no big arc to seed its circle from
 		local b = bbox( strokes )
 		seeds[#seeds + 1] = { parts = {}, circle = { x = b.cx, y = b.cy, r = b.size / 2 } }
-		local info, parts, open, open_list = assemble_ring( strokes, seeds )
+		local info, parts, open, open_list = assemble_ring( strokes, seeds, boxes )
 		-- not closed: the open ring that goes farthest round is the one to tell about
 		if not best and open and ( not open_best or open.gap < open_best.gap ) then
 			open_ring, open_best, open_parts = true, open, open_list
@@ -348,21 +454,23 @@ local function find_ring( strokes )
 			local mine = {}
 			for _, i in ipairs( parts ) do mine[i] = true end
 			open_r = nil
-			for _, o in ipairs( opens ) do
-				for _, i in ipairs( o.parts ) do
-					if not mine[i] then open_r = math.max( open_r or 0, o.r ); break end
-				end
+			for i, radius in pairs( radii ) do
+				if not mine[i] then open_r = math.max( open_r or 0, radius ) end
 			end
 		end
 	end
-	-- no closed ring: whether there is an open one, the biggest and its strokes
-	if not best then return nil, open_ring, open_best, open_parts end
+	-- A closed layer inside a larger open ring is not the seal's boundary. Try seal, whole-page matching
+	-- and automatic awakening all need the same answer, including the gap to highlight.
+	if not best or ( open_r and open_r > best.r * OUTER_RING ) then return nil, open_ring, open_best, open_parts end
 	local parts = {}
 	for _, i in ipairs( best_parts ) do parts[i] = true end
 	-- every piece on the ring's line is the ring's, also one it closed without (a gap patched in pieces, one of them a
 	-- little out of the line - it would be a mark outside the ring)
-	for _, i in ipairs( on_circle( strokes, best, stroke_sizes( strokes ) ) ) do parts[i] = true end
-	return best, parts, open_r
+	for _, i in ipairs( on_circle( strokes, best, boxes ) ) do parts[i] = true end
+	-- Each parsing pass uses its ring as a fresh key for the symbol budget.
+	local ring = {}
+	for k, v in pairs( best ) do ring[k] = v end
+	return ring, parts, open_r
 end
 
 -- How many corners a line has: where it turns sharply (a pentagon has five, a circle none)
@@ -1002,7 +1110,7 @@ end
 local MARK_LISTS = { sign = "DICTIONARY_SIGNS", sigil = "DICTIONARY_SIGILS", frame = "DICTIONARY_FRAMES" }
 local function mark_of( stroke )
 	local mark = stroke.mark
-	local list = mark and MARK_LISTS[mark.kind] and _G[MARK_LISTS[mark.kind]]
+	local list = type( mark ) == "table" and MARK_LISTS[mark.kind] and _G[MARK_LISTS[mark.kind]]
 	return list and list[mark.key] and mark or nil
 end
 
@@ -1693,8 +1801,8 @@ end
 -- drawn closed inside a ring that still has its gap doesn't awaken the seal
 -- A ring with nothing in it yet wakes only when it is closed for sure: it is the shockwave
 function seal_ring_closed( strokes )
-	local ring, parts, open_r = find_ring( strokes )
-	if not ring or ( open_r and open_r > ring.r * OUTER_RING ) then return false end
+	local ring, parts = find_ring( strokes )
+	if not ring then return false end
 	if ring.gap <= EMPTY_RING_GAP then return true end
 	for i, stroke in ipairs( strokes ) do
 		if not parts[i] and bbox( { stroke } ).size >= NOISE_SIZE then return true end
@@ -2255,9 +2363,14 @@ end
 -- The symbols of a smaller seal inside a circle (no rings of its own)
 parse_inside = function( strokes, c )
 	local sub = { ring = { x = c.x, y = c.y, r = c.r, roundness = c.roundness }, symbols = {}, layers = {}, frames = {}, subs = {},
-		links = {}, glaives = 0, satellites = 0 }
+		links = {}, glaives = 0, satellites = 0, content = strokes }
 	local marked, frame, rest = take_marked( strokes, sub.ring )
 	for _, group in ipairs( segment( rest, sub.ring ) ) do
+		-- Small slips have already been filtered by segment. A substantial unreadable mark is not an empty ring.
+		if not group.symbols then
+			sub.unread = sub.unread or {}
+			for _, line in ipairs( group.strokes ) do sub.unread[#sub.unread + 1] = line end
+		end
 		for _, symbol in ipairs( group.symbols or {} ) do sub.symbols[#sub.symbols + 1] = symbol end
 	end
 	for _, group in ipairs( marked ) do sub.symbols[#sub.symbols + 1] = group.symbols[1] end
@@ -2267,5 +2380,5 @@ end
 
 -- What the seal's other files share with this one (seal_canon.lua, seal_spell.lua)
 SealRead = { find_ring = find_ring, bbox = bbox, recognize_symbol = recognize_symbol, sigil_score = sigil_score, clamp = clamp,
-	round2 = round2, template_sets = template_sets,
+	round2 = round2, template_sets = template_sets, mark_of = mark_of,
 	MAX_ROUNDNESS = MAX_ROUNDNESS, STRONG_SIGIL = STRONG_SIGIL, SPAN = SPAN, FRAME_SCORE = FRAME_SCORE }

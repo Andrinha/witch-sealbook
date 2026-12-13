@@ -47,9 +47,10 @@ local function pause( weight )
 	if work >= MOST_WORK or GameGetRealWorldTimeSinceStarted() >= slice_end then coroutine.yield() end
 end
 
--- a page's lines, how many and their marks: what tells if they changed
+-- A replacement drawing can have as many points and lines as the original. Each edit has its own undo step,
+-- and undoing it restores the previous one. Counts also change while a stroke or erasure is still in progress.
 function R.look( page )
-	return #page.strokes .. "|" .. ( page.point_count or 0 ) .. "|" .. strokes_encode_marks( page.strokes )
+	return BookUndo.last( page ) .. "|" .. #page.strokes .. "|" .. ( page.point_count or 0 ) .. "|" .. strokes_encode_marks( page.strokes )
 end
 
 -- the drawing's lines as they are, for a reading to go on with while the page is drawn on; 'of': the page's line of each
@@ -192,7 +193,7 @@ function R.reading( page )
 	return false
 end
 
--- A seal deliberately chosen while the book is shut takes precedence over any older drawing still being read.
+-- A seal deliberately chosen on a page or the wheel takes precedence over older drawings still being read.
 -- Mark the pages themselves so the choice also wins after Save & Quit, even before resume() queues them again.
 function R.keep_selection( st )
 	for i, page in ipairs( st.seals ) do

@@ -13,6 +13,8 @@ import os
 import re
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from xml.parsers.expat import errors as expat_errors
 
 from lupa import luajit21
 
@@ -139,6 +141,10 @@ book_owner = 1 -- the root of the spellbook's entity: the player (1) while it is
 function EntityGetRootEntity(e) return book_owner end
 component_values = {}
 function ComponentSetValue2(c, f, v) component_values[f] = v; if f == "enabled" then controls_enabled = v end end
+component_tags = {}
+function ComponentHasTag(c, tag) return component_tags[c] and component_tags[c][tag] or false end
+function ComponentAddTag(c, tag) component_tags[c] = component_tags[c] or {}; component_tags[c][tag] = true end
+function ComponentRemoveTag(c, tag) if component_tags[c] then component_tags[c][tag] = nil end end
 
 -- player 1 -> inventory_quick 2 -> flask 3 holding the cells of witch inks in 'flask'
 MATERIAL_IDS = { witch_ink = 42, witch_ink_blood = 43, witch_ink_azure = 44, witch_ink_clear = 45, witch_ink_gold = 46,
@@ -213,12 +219,27 @@ function GameShootProjectile(shooter, x, y, tx, ty, e)
         if comps[c].type == "VelocityComponent" then comps[c].values.mVelocity = { (tx - x) / d * 100, (ty - y) / d * 100 } end
     end
 end
-function EntityGetFirstComponentIncludingDisabled(e, t)
-    for _, c in ipairs(entities[e] or {}) do if comps[c].type == t then return c end end
+local function matches(c, t, tag)
+    if comps[c].type ~= t then return false end
+    return not tag or tag == "" or ("," .. (comps[c].values._tags or "") .. ","):find("," .. tag .. ",", 1, true)
 end
-function EntityGetComponentIncludingDisabled(e, t)
+function EntityGetFirstComponentIncludingDisabled(e, t, tag)
+    for _, c in ipairs(entities[e] or {}) do if matches(c, t, tag) then return c end end
+end
+function EntityGetComponentIncludingDisabled(e, t, tag)
     local out = {}
-    for _, c in ipairs(entities[e] or {}) do if comps[c].type == t then out[#out + 1] = c end end
+    for _, c in ipairs(entities[e] or {}) do if matches(c, t, tag) then out[#out + 1] = c end end
+    return out
+end
+local tagged = {}
+function EntityAddTag(e, tag)
+    tagged[tag] = tagged[tag] or {}
+    tagged[tag][e] = true
+end
+function EntityHasTag(e, tag) return tagged[tag] and tagged[tag][e] or false end
+function EntityGetWithTag(tag)
+    local out = {}
+    for e in pairs(tagged[tag] or {}) do if EntityGetIsAlive(e) then out[#out + 1] = e end end
     return out
 end
 function ComponentGetValue2(c, f)
@@ -232,6 +253,7 @@ end
 function ComponentObjectGetValue2(c, o, f) return comps[c].values[f] end
 function ComponentObjectSetValue2(c, o, f, v) comps[c].values[f] = v end
 function EntityGetTransform(e) return 0, 0 end
+function EntityGetAllChildren(e, tag) return {} end
 function EntityKill(e) killed[#killed + 1] = e end
 function GamePrint(t) printed[#printed + 1] = t end
 function SetRandomSeed(a, b) math.randomseed(a * 7919 + b) end
@@ -259,8 +281,8 @@ function GameCreateCosmeticParticle() end
 function GameCreateParticle() end
 function GamePlaySound() end
 function GlobalsSetValue(k, v) globals[k] = v end
-function EntityGetFirstComponent(e, t) return EntityGetFirstComponentIncludingDisabled(e, t) end
-function EntityGetComponent(e, t) local l = EntityGetComponentIncludingDisabled(e, t) if #l == 0 then return nil end return l end
+function EntityGetFirstComponent(e, t, tag) return EntityGetFirstComponentIncludingDisabled(e, t, tag) end
+function EntityGetComponent(e, t, tag) local l = EntityGetComponentIncludingDisabled(e, t, tag) if #l == 0 then return nil end return l end
 function Raytrace() return false end
 function EntityGetInRadiusWithTag() return {} end -- no creatures here: Detection finds no one
 RaytraceSurfaces, RaytracePlatforms = Raytrace, Raytrace
@@ -293,10 +315,14 @@ def load_cast():
 
 # ---- a fake world that runs ----
 
+def read_data(path):
+    return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
 def materials():
     names = set()
     for f in (os.path.join(DATA, "data", "materials.xml"), os.path.join(MOD, "files", "materials.xml")):
-        for m in re.finditer(r'<CellData(?:Child)?\s[^>]*?name="([^"]+)"', open(f, encoding="utf-8", errors="replace").read(), re.S):
+        for m in re.finditer(r'<CellData(?:Child)?\s[^>]*?name="([^"]+)"', read_data(f), re.S):
             names.add(m.group(1))
     return names
 
@@ -305,30 +331,57 @@ MATERIALS = materials()
 FIELDS = NC.known_components()
 
 
-def parse_entity(text):
+def entity_xml(text, vanilla):
+    # Several shipped projectiles repeat XML attributes. Keep the first value
+    # in the simulation. The mod's own files still go through strict parsing.
+    while True:
+        try:
+            return ET.fromstring(text)
+        except ET.ParseError as error:
+            if not vanilla or error.code != expat_errors.codes[expat_errors.XML_ERROR_DUPLICATE_ATTRIBUTE]:
+                raise
+            row, col = error.position
+            lines = text.splitlines(keepends=True)
+            line = lines[row - 1]
+            attr = re.match(r'[\w.:-]+\s*=\s*"[^"]*"', line[col:])
+            if not attr:
+                raise
+            lines[row - 1] = line[:col] + line[col + attr.end():]
+            text = "".join(lines)
+
+
+def parse_entity(text, vanilla=False):
     """-> (tags, [(type, attrs)]) of an entity file's text, its Base files merged in"""
     try:
-        root = ET.fromstring(text)
+        root = entity_xml(text, vanilla)
     except ET.ParseError:
         return "", []
+    tags = root.attrib.get("tags", "").split(",")
     comps = []
 
-    def walk(node):
+    def walk(node, overrides=None):
         for child in node:
             if child.tag == "Base":
-                f = real_path(child.attrib.get("file", ""))
+                path = child.attrib.get("file", "")
+                f = real_path(path)
+                base = []
                 if f and os.path.exists(f):
-                    _, base = parse_entity(open(f, encoding="utf-8", errors="replace").read())
+                    inherited, base = parse_entity(read_data(f), path.startswith("data/"))
+                    tags.extend(inherited.split(","))
                     comps.extend(base)
-                walk(child)
+                walk(child, base)
             elif child.tag.endswith("Component"):
                 attrs = dict(child.attrib)
                 for sub in child:
                     for a, v in sub.attrib.items():
                         attrs[sub.tag + "." + a] = v
-                comps.append((child.tag, attrs))
+                inherited = next((values for kind, values in overrides or [] if kind == child.tag), None)
+                if inherited is None:
+                    comps.append((child.tag, attrs))
+                else:
+                    inherited.update(attrs)
     walk(root)
-    return root.attrib.get("tags", ""), comps
+    return ",".join(dict.fromkeys(t for t in tags if t)), comps
 
 
 WORLD = r'''
@@ -392,7 +445,7 @@ function EntityGetIsAlive( id ) return ent( id ) ~= nil and ent( id ).alive end
 function EntitySetTransform( id, x, y, r, sx, sy )
 	local e = ent( id )
 	if not e then return err( "EntitySetTransform on a missing entity" ) end
-	e.x, e.y = x, y or 0
+	e.x, e.y, e.r = x, y or 0, r or 0
 	e.sx, e.sy = sx or 1, sy or 1 -- left out, the scale goes back to 1 as in the game
 	if x ~= x or ( y or 0 ) ~= ( y or 0 ) then err( "EntitySetTransform NaN" ) end
 end
@@ -400,7 +453,7 @@ EntityApplyTransform = EntitySetTransform
 function EntityGetTransform( id )
 	local e = ent( id )
 	if not e then return 0, 0, 0, 1, 1 end
-	return e.x, e.y, 0, e.sx or 1, e.sy or 1
+	return e.x, e.y, e.r or 0, e.sx or 1, e.sy or 1
 end
 function EntityGetName( id ) return ent( id ) and ent( id ).name or "" end
 function EntitySetName( id, n ) if ent( id ) then ent( id ).name = n end end
@@ -420,11 +473,13 @@ function EntityAddChild( parent, child )
 	table.insert( ent( parent ).children, child )
 	ent( child ).parent = parent
 end
-function EntityGetAllChildren( id )
+function EntityGetAllChildren( id, tag )
 	local e = ent( id )
 	if not e then return nil end
 	local out = {}
-	for _, c in ipairs( e.children ) do if EntityGetIsAlive( c ) then out[#out + 1] = c end end
+	for _, c in ipairs( e.children ) do
+		if EntityGetIsAlive( c ) and ( not tag or tag == "" or EntityHasTag( c, tag ) ) then out[#out + 1] = c end
+	end
 	return out
 end
 function EntityGetParent( id ) return ent( id ) and ent( id ).parent or 0 end
@@ -494,8 +549,23 @@ function EntityGetFirstComponent( id, kind, tag ) local l = comps_of( id, kind, 
 function EntityGetFirstComponentIncludingDisabled( id, kind, tag ) local l = comps_of( id, kind, true, tag ) return l and l[1] end
 function EntitySetComponentIsEnabled( id, cid, on ) if W.comps[cid] then W.comps[cid].enabled = on end end
 function ComponentGetIsEnabled( cid ) return W.comps[cid] ~= nil and W.comps[cid].enabled end
+function ComponentGetTags( cid ) return W.comps[cid] and W.comps[cid].values._tags end
+function ComponentHasTag( cid, tag )
+	local tags = W.comps[cid].values._tags or ""
+	return ( "," .. tags .. "," ):find( "," .. tag .. ",", 1, true ) ~= nil
+end
+function ComponentAddTag( cid, tag )
+	if ComponentHasTag( cid, tag ) then return end
+	local v = W.comps[cid].values
+	v._tags = v._tags and v._tags .. "," .. tag or tag
+end
+function ComponentRemoveTag( cid, tag )
+	local v, kept = W.comps[cid].values, {}
+	for t in ( v._tags or "" ):gmatch( "[^,]+" ) do if t ~= tag then kept[#kept + 1] = t end end
+	v._tags = table.concat( kept, "," )
+end
 
-DEFAULTS = { mVelocity = { 0, 0 }, mMousePosition = { 150, -20 }, mAimingVectorNormalized = { 1, 0 }, name = "", value_string = "",
+DEFAULTS = { has_special_scale = false, mVelocity = { 0, 0 }, mMousePosition = { 150, -20 }, mAimingVectorNormalized = { 1, 0 }, name = "", value_string = "",
 	value_float = 0, value_int = 0, value_bool = false, herd_id = 1, fly_time_max = 3, mFlyingTimeLeft = 3, pixel_gravity = 350,
 	hp = 4, max_hp = 4, lifetime = 60, mWhoShot = 0, count_per_material_type = {}, special_scale_x = 1, special_scale_y = 1,
 	aabb_min_x = -3, aabb_max_x = 3, aabb_min_y = -10, aabb_max_y = 2, mana = 10, mana_max = 100, damage = 0, frames = 60,
@@ -539,7 +609,7 @@ function EntityLoad( file, x, y )
 	local id = EntityCreateNew( "" )
 	local e = ent( id )
 	e.x, e.y, e.file = x or 0, y or 0, file
-	local tags, comps = py_entity( W.vfiles[file] or py_read( map_path( file ) ) or "" )
+	local tags, comps = py_entity( W.vfiles[file] or py_read( map_path( file ) ) or "", file )
 	for t in tostring( tags ):gmatch( "[^,]+" ) do e.tags[t] = true end
 	for i = 1, #comps do
 		local kind, attrs = comps[i][1], comps[i][2]
@@ -803,11 +873,11 @@ def bare_world(files=WORLD_FILES):
     g = lua.globals()
     g.py_path = real_path
     g.py_exists = lambda p: p is not None and os.path.exists(p)
-    g.py_read = lambda p: open(p, encoding="utf-8", errors="replace").read() if p and os.path.exists(p) else None
+    g.py_read = lambda p: read_data(p) if p and os.path.exists(p) else None
     g.py_material = lambda m: m in MATERIALS
 
-    def entity(text):
-        tags, comps = parse_entity(text or "")
+    def entity(text, file=""):
+        tags, comps = parse_entity(text or "", file.startswith("data/"))
         return tags, lua.table_from([lua.table_from([kind, lua.table_from(attrs)]) for kind, attrs in comps])
 
     g.py_entity = entity

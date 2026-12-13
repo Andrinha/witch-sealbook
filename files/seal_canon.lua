@@ -201,10 +201,14 @@ local CANON_TRIES = { { 0, 1 }, { 0.12, 1 }, { -0.12, 1 }, { 0, 0.94 }, { 0, 1.0
 -- the book reads a drawing twice (at a glance, then sign by sign): the answer for the last one drawn
 local canon_last = setmetatable( {}, { __mode = "k" } )
 
-local function point_count( strokes )
-	local n = 0
-	for _, stroke in ipairs( strokes ) do n = n + #stroke end
-	return n
+-- Positions and stroke boundaries matter. A correction can leave the total number of points unchanged.
+local function geometry( strokes )
+	local points = {}
+	for _, line in ipairs( strokes ) do
+		points[#points + 1] = #line
+		for _, p in ipairs( line ) do points[#points + 1], points[#points + 2] = p.x, p.y end
+	end
+	return points
 end
 
 -- The wiki's pages as clouds, made once (the first drawing read)
@@ -235,9 +239,14 @@ end
 function seal_canonical( seal )
 	if not GRIMOIRE or not seal or not seal.strokes then return nil end
 	seal_canon_prepare()
-	local points = point_count( seal.strokes )
+	local points = geometry( seal.strokes )
 	local known = canon_last[seal.strokes]
-	if known and known.points == points then return known[1], known[2], known[3] end
+	if known and #known.points == #points then
+		for i, v in ipairs( points ) do
+			if v ~= known.points[i] then known = nil; break end
+		end
+		if known then return known[1], known[2], known[3] end
+	end
 	local ring, parts = find_ring( seal.strokes )
 	if not ring then return nil end
 	local mine = seal_cloud( seal.strokes, ring, parts )
@@ -693,7 +702,7 @@ end
 -- The wiki's seal a read drawing is (its key) and how far it is from the page in shape (nil when it is that seal by
 -- its symbols alone), or nil; and, for a page drawn round another element's sigil than its own, that sigil's element:
 -- the page in that element, when its magic takes one (seal_page_takes)
-function seal_name( seal )
+local function candidate_page( seal )
 	local key, distance, element = seal_shape_name( seal )
 	if key and not element then return key, distance end
 	-- a page of the reading's own symbols (Lightning Spell, drawn as Light Beam round the lightning sigil) comes before a
@@ -705,4 +714,26 @@ function seal_name( seal )
 	key, distance, element = recipe_page( seal )
 	if key then return key, distance, element end
 	return swapped_page( seal )
+end
+
+-- A manual reading can be a poor match for the ink, even on an exact copy of a page. Its score sets precision
+-- only. Check it after all routes to a name (shape, symbols, recipe), before a page can replace the spell's element.
+function seal_name( seal )
+	local key, distance, element = candidate_page( seal )
+	if not key then return nil end
+	local entry, marked = GRIMOIRE_BY_KEY[key], nil
+	for _, s in ipairs( seal.symbols or {} ) do
+		if s.marked and s.kind == "sigil" and element_sigil( s.key ) then
+			local own = seal_page_sigil( entry )
+			if own then
+				if marked and marked ~= s.key then return nil end
+				marked = s.key
+				element = s.key ~= own and DICTIONARY_SIGILS[s.key].element or nil
+			elseif s.key ~= entry.middle and not ( entry.recipe or "" ):find( "sigil:" .. s.key .. "=", 1, true ) then
+				-- A page with several (or no) element sigils has no single element to substitute.
+				return nil
+			end
+		end
+	end
+	return key, distance, element
 end

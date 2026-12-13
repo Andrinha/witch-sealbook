@@ -14,6 +14,42 @@ SOLID = "mods/witch_notebook/files/entities/solid/"
 EFFECT_MODES = EFFECT_MODES or {}
 MISC = "data/entities/misc/"
 
+-- These fields refer to actors and items. Keep their saved keys alongside
+-- the current IDs. "owner" can be the victim (Envelopment), so guessing the player on reload is unsafe.
+local REFERENCES = { owner = "owner_key", caster = "caster_key", target = "target_key", host = "host_key", item = "item_key" }
+
+-- A spell's own light and the extra one from golden ink can be added in either order on a recast.
+-- Older saves have no tags. Identify those lights once by their colors.
+function effect_find_light( e, tag, r, g, b )
+	local light = EntityGetFirstComponentIncludingDisabled( e, "LightComponent", tag )
+	if light then return light end
+	for _, c in ipairs( EntityGetComponentIncludingDisabled( e, "LightComponent" ) or {} ) do
+		if ComponentGetValue2( c, "r" ) == r and ComponentGetValue2( c, "g" ) == g and ComponentGetValue2( c, "b" ) == b then
+			ComponentAddTag( c, tag )
+			return c
+		end
+	end
+end
+
+local GOLD = "witch_ink_glow"
+local function add_gold( e, glow )
+	return EntityAddComponent2( e, "LightComponent", { _tags = GOLD, radius = math.floor( 80 + 120 * glow ),
+		r = 255, g = 205, b = 110, update_properties = true, fade_out_time = 0.5 } )
+end
+
+-- Golden ink already burning in a persistent source lasts until that source goes out. A renewal can add to it.
+function effect_renew_glow( e, p, glow )
+	if ( glow or 0 ) <= ( p.glow or 0 ) then return end
+	local light = effect_find_light( e, GOLD, 255, 205, 110 )
+	if light then
+		ComponentSetValue2( light, "update_properties", true )
+		ComponentSetValue2( light, "radius", math.floor( 80 + 120 * glow ) )
+	else
+		add_gold( e, glow )
+	end
+	effect_set( e, "glow", glow )
+end
+
 -- Creates an effect of 'kind' (effects/<kind>.lua) and 'mode'; params: numbers, strings or booleans
 function effect_spawn( kind, mode, x, y, params, every )
 	local e = EntityCreateNew( "witch_" .. kind .. "_" .. mode )
@@ -23,6 +59,9 @@ function effect_spawn( kind, mode, x, y, params, every )
 	for k, v in pairs( params ) do
 		if type( v ) == "number" then
 			EntityAddComponent2( e, "VariableStorageComponent", { name = k, value_float = v } )
+			if REFERENCES[k] and v > 0 and EntityGetIsAlive( v ) then
+				EntityAddComponent2( e, "VariableStorageComponent", { name = REFERENCES[k], value_string = effect_link( v ) } )
+			end
 		elseif type( v ) == "boolean" then
 			EntityAddComponent2( e, "VariableStorageComponent", { name = k, value_bool = v } )
 		else
@@ -32,10 +71,7 @@ function effect_spawn( kind, mode, x, y, params, every )
 	EntityAddComponent2( e, "LuaComponent", { script_source_file = EFFECTS .. "run.lua", execute_every_n_frame = every or 1,
 		vm_type = "SHARED_BY_MANY_COMPONENTS" } )
 	-- a seal drawn with golden ink: its magic shines in the dark
-	if ( params.glow or 0 ) > 0 then
-		EntityAddComponent2( e, "LightComponent", { radius = math.floor( 80 + 120 * params.glow ), r = 255, g = 205, b = 110,
-			fade_out_time = 0.5 } )
-	end
+	if ( params.glow or 0 ) > 0 then add_gold( e, params.glow ) end
 	return e
 end
 
@@ -52,13 +88,27 @@ function effect_params( e )
 			if f ~= 0 then out[name] = f else out[name] = ComponentGetValue2( comp, "value_bool" ) and 1 or 0 end
 		end
 	end
+	for field, tag in pairs( REFERENCES ) do
+		local key = out[tag]
+		if out[field] and type( key ) == "string" and key:match( "^link_%d+$" ) then
+			local id = effect_resolve( out[field], key ) or 0
+			if id ~= out[field] then
+				effect_set( e, field, id )
+				out[field] = id
+			end
+		end
+	end
 	return out
 end
 
 function effect_set( e, name, value )
+	if type( value ) == "boolean" then value = value and 1 or 0 end
 	for _, comp in ipairs( EntityGetComponent( e, "VariableStorageComponent" ) or {} ) do
 		if ComponentGetValue2( comp, "name" ) == name then
-			if type( value ) == "number" then ComponentSetValue2( comp, "value_float", value )
+			if type( value ) == "number" then
+				-- At zero effect_params reads value_bool. Clear the old flag too (e.g. Clear Ink's hidden flame).
+				if value == 0 then ComponentSetValue2( comp, "value_bool", false ) end
+				ComponentSetValue2( comp, "value_float", value )
 			else ComponentSetValue2( comp, "value_string", tostring( value ) ) end
 			return
 		end
@@ -75,54 +125,106 @@ function effect_text( v )
 	return type( v ) == "string" and v or ""
 end
 
+-- A saved entity ID may belong to something else after loading. Give just the
+-- effects that other entities refer to a stable key, keeping IDs as a fast path.
+local LINK, SERIAL = "witch_effect_link", "witch_notebook.link_serial"
+
+local function link_key( e )
+	local comp = EntityGetFirstComponentIncludingDisabled( e, "VariableStorageComponent", LINK )
+	if comp then return ComponentGetValue2( comp, "value_string" ) end
+end
+
+function effect_link( e )
+	local key = link_key( e )
+	if key then return key end
+	local n = ( tonumber( GlobalsGetValue( SERIAL, "0" ) ) or 0 ) + 1
+	GlobalsSetValue( SERIAL, tostring( n ) )
+	key = "link_" .. n
+	EntityAddTag( e, LINK )
+	EntityAddComponent2( e, "VariableStorageComponent", { name = LINK, _tags = LINK, value_string = key } )
+	return key
+end
+
+function effect_resolve( id, key, name )
+	if not key and not name then return end
+	if id and id > 0 and EntityGetIsAlive( id ) and ( not name or EntityGetName( id ) == name ) and ( not key or link_key( id ) == key ) then
+		return id
+	end
+	if not key then return end
+	for _, e in ipairs( EntityGetWithTag( LINK ) or {} ) do
+		if ( not name or EntityGetName( e ) == name ) and link_key( e ) == key then return e end
+	end
+end
+
+-- Assign a new actor after creation, e.g. when a crawling leech attaches to another creature.
+function effect_bind( e, field, actor )
+	effect_set( e, field, actor )
+	effect_set( e, REFERENCES[field], effect_link( actor ) )
+end
+
+-- A wave, blade or moving spell must hit each creature at most once, even across a save. Compare the key of
+-- the creature in reach directly, without searching for all its former targets. Older effects stored bare IDs.
+function effect_targets( saved )
+	local targets = {}
+	for token in effect_text( saved ):gmatch( "[^,]+" ) do targets[tonumber( token ) or token] = true end
+	return targets
+end
+
+function effect_has_target( targets, id )
+	return targets[id] or targets[link_key( id )]
+end
+
+function effect_save_targets( e, field, targets )
+	local keys = {}
+	for key in pairs( targets ) do keys[#keys + 1] = key end
+	effect_set( e, field, table.concat( keys, "," ) )
+end
+
 -- Local illumination uses the same fog-mask SpriteComponent as vanilla torches.
 -- Keep it on the source entity so motion, expiry and destruction affect both.
-function effect_light_visibility( e, vars )
-	vars = vars or effect_params( e )
-	for _, light in ipairs( EntityGetComponentIncludingDisabled( e, "LightComponent" ) or {} ) do
+function effect_light_visibility( e )
+	-- Component IDs are reassigned on load. The masks are interchangeable
+	-- because all their properties follow the corresponding light every frame.
+	local masks = EntityGetComponentIncludingDisabled( e, "SpriteComponent", "witch_light_visibility" ) or {}
+	local lights = EntityGetComponentIncludingDisabled( e, "LightComponent" ) or {}
+	for i, light in ipairs( lights ) do
 		-- LightComponent ignores later radius/offset changes unless this is enabled.
 		ComponentSetValue2( light, "update_properties", true )
 		local radius = ComponentGetIsEnabled( light ) and ComponentGetValue2( light, "radius" ) or 0
 		local dx, dy = ComponentGetValue2( light, "offset_x" ), ComponentGetValue2( light, "offset_y" )
-		local key = "fog_light_" .. tostring( light )
-		local sprite = vars[key]
-		if not sprite or sprite == 0 then
+		local sprite = masks[i]
+		if not sprite then
 			sprite = EntityAddComponent2( e, "SpriteComponent", { _tags = "witch_light_visibility",
 				image_file = "data/particles/fog_of_war_hole_128.xml", fog_of_war_hole = true,
 				alpha = 0.85, smooth_filtering = true, has_special_scale = true,
 				update_transform = true, update_transform_rotation = false, visible = false } )
-			effect_set( e, key, sprite )
 		end
 		local scale = math.max( 0.001, radius / 64 )
 		local ox, oy = ComponentGetValue2( sprite, "transform_offset" )
 		local changed = ComponentGetValue2( sprite, "special_scale_x" ) ~= scale
 			or ox ~= dx or oy ~= dy or ComponentGetValue2( sprite, "visible" ) ~= ( radius > 0 )
-		ComponentSetValue2( sprite, "transform_offset", dx, dy )
-		ComponentSetValue2( sprite, "special_scale_x", scale )
-		ComponentSetValue2( sprite, "special_scale_y", scale )
-		ComponentSetValue2( sprite, "visible", radius > 0 )
-		if changed then EntityRefreshSprite( e, sprite ) end
+		if changed or ComponentGetValue2( sprite, "special_scale_y" ) ~= scale then
+			ComponentSetValue2( sprite, "transform_offset", dx, dy )
+			ComponentSetValue2( sprite, "special_scale_x", scale )
+			ComponentSetValue2( sprite, "special_scale_y", scale )
+			ComponentSetValue2( sprite, "visible", radius > 0 )
+			EntityRefreshSprite( e, sprite )
+		end
 	end
-end
-
--- A moving point on a larger effect, e.g. the remote end of a Light Tracer.
-function effect_point_light( e, key, x, y, radius )
-	local comp = effect_params( e )["point_light_" .. key]
-	if not comp or comp == 0 then
-		comp = EntityAddComponent2( e, "LightComponent", { update_properties = true, radius = 0,
-			r = 255, g = 240, b = 180, fade_out_time = 0.5 } )
-		effect_set( e, "point_light_" .. key, comp )
-	end
-	local ex, ey = EntityGetTransform( e )
-	ComponentSetValue2( comp, "offset_x", x - ex )
-	ComponentSetValue2( comp, "offset_y", y - ey )
-	ComponentSetValue2( comp, "radius", radius )
-	return comp
+	for i = #lights + 1, #masks do EntityRemoveComponent( e, masks[i] ) end
 end
 
 -- frames since the effect was made (by the run's clock: run_clock.lua)
 function effect_age( p )
 	return run_frame() - ( p.born or 0 )
+end
+
+-- A recast can outlast the first spell, but must not cut it short or apply its changes twice.
+function effect_extend( e, frames )
+	local p = effect_params( e )
+	local age = ( p.born or 0 ) > 0 and math.max( 0, effect_age( p ) ) or 0
+	if age + frames > p.frames then effect_set( e, "frames", age + frames ) end
+	return p
 end
 
 -- The quill of water draws with the button while it lasts (manifest.lua M.wand): the books don't cast meanwhile. A wait
@@ -179,7 +281,20 @@ function effect_follow( e, p, dy )
 end
 
 function player_entity()
-	return EntityGetWithTag( "player_unit" )[1]
+	return ( EntityGetWithTag( "player_unit" ) or {} )[1]
+end
+
+-- A caster's newest live cloak directs both the initial cast and its held streams.
+-- An older, longer-lasting cloak can still work when the newest one fades.
+function effect_remote( owner )
+	local latest, born
+	for _, e in ipairs( EntityGetAllChildren( owner, "witch_remote_cloak" ) or {} ) do
+		local p = effect_params( e )
+		if p.born and effect_age( p ) < p.frames and ( not born or p.born >= born ) then
+			latest, born = e, p.born
+		end
+	end
+	return latest
 end
 
 -- the element's color for particles; 'element' may be empty (a misfire, a seal without a sigil)
@@ -228,6 +343,12 @@ function creature_body( id )
 	return -5, 8
 end
 
+-- Position-only spells must not reset a creature's facing, rotation or size.
+function effect_reposition( id, x, y )
+	local _, _, rotation, sx, sy = EntityGetTransform( id )
+	EntitySetTransform( id, x, y, rotation, sx, sy )
+end
+
 -- a creature's own velocity (characters) or nil
 function creature_velocity( id )
 	local cd = EntityGetFirstComponent( id, "CharacterDataComponent" )
@@ -256,6 +377,10 @@ end
 function hold_creature( id, frames, look, element, caster, extra )
 	if not EntityGetIsAlive( id ) then return end
 	local was = held_as( id, look or "ribbon" )
+	if was and look == "time" then
+		effect_extend( was, frames )
+		return was
+	end
 	if was then EntityKill( was ) end
 	local x, y = EntityGetTransform( id )
 	local params = { frames = frames, element = element or "light", hx = x, hy = y, owner = id, caster = caster or 0 }

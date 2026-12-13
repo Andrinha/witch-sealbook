@@ -83,6 +83,10 @@ end
 -- stability, precision, behaviors = { key = weight }, shape, manifest, frame, layers, glaives, subs, links,
 -- summary, quality } or nil and an error text
 function compile_spell( seal )
+	if seal.unread then
+		seal.trouble = seal.unread
+		return nil, "Unreadable sign"
+	end
 	local sigils, signs, specials = {}, {}, {}
 	-- one of the wiki's seals casts as its page (seal_page_data): a sign of it drawn doubtfully - a Flame Shot's column
 	-- read about as well as Dispersion - doesn't stop it
@@ -329,8 +333,15 @@ function compile_spell( seal )
 	spell.subs, spell.links = {}, {}
 	for _, list in ipairs( { { seal.subs, spell.subs }, { seal.links, spell.links } } ) do
 		for _, sub in ipairs( list[1] ) do
-			local s = compile_spell( sub )
-			if s then list[2][#list[2] + 1] = s end
+			local s, why = compile_spell( sub )
+			if s then
+				list[2][#list[2] + 1] = s
+			elseif not seal_name( seal ) then
+				-- A page's decorative circles still belong to its design when drawn around a different
+				-- element (Water Cage around fire). Only independent circles need a spell of their own.
+				seal.trouble, seal.doubt = sub.trouble or sub.content, sub.doubt
+				return nil, ( list[1] == seal.links and "Linked seal - " or "Inner seal - " ) .. why
+			end
 		end
 	end
 
@@ -518,7 +529,7 @@ function extra_behaviors( seal, entry )
 	local have, extras = {}, {}
 	local turn, dir_w, turned_signs = 0, 0, 0
 	for _, sym in ipairs( seal.symbols or {} ) do
-		if sym.kind == "sign" and sym.score >= EXTRA_SURE and sym.size >= SIGN_MIN_SIZE then
+		if sym.kind == "sign" and ( sym.marked or sym.score >= EXTRA_SURE ) and sym.size >= SIGN_MIN_SIZE then
 			local k = "sign:" .. sym.key
 			have[k] = ( have[k] or 0 ) + 1
 			if have[k] > ( want[k] or 0 ) then
@@ -546,8 +557,7 @@ end
 -- What the book keeps on a seal's page and casts (cast.lua parse_spell_data): a seal of the wiki (grimoire.lua) casts as
 -- the wiki's spell - the one its own page in the book reads as - with the precision and balance of this drawing
 -- the wiki's spell with the signs drawn on top of it added: "b=pull:1" becomes "b=pull:1,pierce:2"
-local function add_behaviors( data, extras )
-	local main, rest = data:match( "^([^&]*)(.*)$" )
+local function add_behaviors( main, extras )
 	local order, weight = {}, {}
 	local b = main:match( ";?b=([^;]*)" )
 	for key, w in ( b or "" ):gmatch( "(%w+):([-%d.]+)" ) do
@@ -564,28 +574,29 @@ local function add_behaviors( data, extras )
 	local list = {}
 	for i, key in ipairs( order ) do list[i] = key .. ":" .. round2( weight[key] ) end
 	main = main:gsub( ";?b=[^;]*", "" ) .. ";b=" .. table.concat( list, "," )
-	return main .. rest
+	return main
 end
 
 function seal_page_data( spell )
 	local entry = spell.named and GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[spell.named]
 	if not entry or entry.spell == "" then return serialize_spell( spell ) end
-	local data = entry.spell
+	local data, rest = entry.spell:match( "^([^&]*)(.*)$" )
 	-- drawn round another element's sigil: the page in that element (seal_page_takes)
 	if spell.swapped then data = data:gsub( "^element=[%w_]+", "element=" .. spell.swapped, 1 ) end
 	if spell.extras then data = add_behaviors( data, spell.extras ) end
+	if spell.forbidden and not data:find( "forbidden=true", 1, true ) then data = data .. ";forbidden=true" end
 	local precision, stability = tostring( spell.precision or 1 ), tostring( spell.stability or 1 )
 	if data:find( "precision=", 1, true ) then
 		data = data:gsub( "precision=[-%d.]+", "precision=" .. precision )
 	else
-		data = data:gsub( "^([^&]*)", "%1;precision=" .. precision )
+		data = data .. ";precision=" .. precision
 	end
 	if data:find( "stability=", 1, true ) then
 		data = data:gsub( "stability=[-%d.]+", "stability=" .. stability )
 	else
-		data = data:gsub( "^([^&]*)", "%1;stability=" .. stability )
+		data = data .. ";stability=" .. stability
 	end
-	return data
+	return data .. rest
 end
 
 -- A drawing that is one of the wiki's seals as a whole: the spell of its page (grimoire.lua), or nil. Known by its
@@ -632,7 +643,7 @@ function read_spell( strokes )
 	-- a drawing with parts the witch marked (seal.lua) is read sign by sign, as she told the book
 	local marked = false
 	for _, stroke in ipairs( strokes ) do
-		if stroke.mark then marked = true end
+		if SealRead.mark_of( stroke ) then marked = true; break end
 	end
 	local spell = not marked and seal_named_spell( strokes ) or nil
 	-- a page drawn round an element's sigil is read sign by sign too: its sigil may be another element's (the page in it,
@@ -643,7 +654,7 @@ function read_spell( strokes )
 	local seal, err, partial = parse_seal( strokes )
 	if seal then spell, err = compile_spell( seal ) end
 	if not spell and whole then return whole end
-	if not spell then
+	if not spell and not marked then
 		local copy = seal_named_spell( strokes, true )
 		if copy then return copy, nil, seal end
 	end

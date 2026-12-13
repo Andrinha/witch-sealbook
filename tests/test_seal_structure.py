@@ -365,6 +365,101 @@ def _inside(lua, cx, cy, r):
     return strokes
 
 
+class CompoundCircles(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.lua = load_reader()
+
+    def compound(self, connected, content):
+        def circle(x, r):
+            return [(x + r * math.cos(i * math.pi / 45), 90 + r * math.sin(i * math.pi / 45)) for i in range(91)]
+
+        x = 143 if connected else 102
+        lines = [circle(68, 48), circle(x, 15 if connected else 12)]
+        if connected:
+            lines.append([(116, 90), (128, 90)])
+        random.seed(3)
+        templates = fixtures.templates(self.lua)
+        lines += fixtures.place(fixtures.hand(templates["sigil", "fire"]), 68, 90, 20)
+        start = len(lines) + 1
+        if content == "slash":
+            lines.append([(x - 5, 86), (x + 6, 95)])
+        elif content:
+            kind = "sign" if content == "column" else "sigil"
+            lines += fixtures.place(fixtures.hand(templates[kind, content]), x, 90, 10)
+        strokes = fixtures.lua_strokes(self.lua, lines)
+        if content == "column":
+            mark = self.lua.table_from({"kind": "sign", "key": content})
+            for i in range(start, len(lines) + 1):
+                strokes[i].mark = mark
+        return strokes, start
+
+    def test_only_a_truly_empty_link_can_be_an_empty_ring_shockwave(self):
+        g = self.lua.globals()
+        for content, element in ((None, "shockwave"), ("water", "water")):
+            strokes, _ = self.compound(True, content)
+            spell, error, _ = g.read_spell(strokes)
+            self.assertIsNotNone(spell, error)
+            self.assertEqual(element, spell.links[1].element)
+        strokes, first = self.compound(True, "slash")
+        spell, error, tree = g.read_spell(strokes)
+        self.assertIsNone(spell)
+        self.assertIn("Linked seal", error)
+        self.assertTrue(self.lua.eval("rawequal")(strokes[first], tree.trouble[1]))
+
+    def test_an_invalid_inner_or_linked_seal_cannot_disappear_silently(self):
+        g = self.lua.globals()
+        for connected, label in ((False, "Inner seal"), (True, "Linked seal")):
+            strokes, first = self.compound(connected, "column")
+            spell, error, tree = g.read_spell(strokes)
+            self.assertIsNone(spell)
+            self.assertIn(label, error)
+            self.assertIn("No element sigil", error)
+            self.assertTrue(self.lua.eval("rawequal")(strokes[first], tree.trouble[1]))
+        strokes, _ = self.compound(False, "water")
+        self.assertEqual("water", g.read_spell(strokes)[0].subs[1].element)
+
+    def test_circles_in_a_grimoire_design_still_belong_to_the_page(self):
+        g = self.lua.globals()
+        for key in ("water_cage", "playland_of_sand", "petrification"):
+            result = g.read_spell(g.grimoire_strokes(g.GRIMOIRE_BY_KEY[key]))
+            spell = result[0] if isinstance(result, tuple) else result
+            self.assertEqual(key, spell.named)
+
+    def test_try_seal_cannot_use_an_inner_layer_to_bypass_an_open_outer_ring(self):
+        g = self.lua.globals()
+        rng = random.Random(21)
+        random.seed(21)
+        outer = _arc(90, 90, 73, 0, math.tau - 1.25, rng)
+        inner = _arc(90, 90, 55, 0, math.tau, rng)
+        symbol = fixtures.place(fixtures.hand(fixtures.templates(self.lua)["sigil", "fire"]), 90, 90, 24)
+        lines = fixtures.lua_strokes(self.lua, [outer, inner] + symbol)
+        self.assertFalse(g.seal_ring_closed(lines))
+        spell, error, partial = g.read_spell(lines)
+        self.assertIsNone(spell)
+        self.assertEqual("The ring is not closed", error)
+        self.assertIsNotNone(partial.gap_at)
+        self.assertTrue(self.lua.eval("rawequal")(lines[1], partial.trouble[1]))
+        closing = _arc(90, 90, 73, math.tau - 1.25, math.tau, rng)
+        lines[len(lines) + 1] = fixtures.lua_strokes(self.lua, [closing])[1]
+        self.assertTrue(g.seal_ring_closed(lines))
+        spell, error, _ = g.read_spell(lines)
+        self.assertIsNotNone(spell, error)
+        self.assertEqual(("fire", 1), (spell.element, spell.layers))
+
+    def test_the_same_number_of_points_cannot_keep_a_cached_page_after_an_edit(self):
+        g = self.lua.globals()
+        original = g.grimoire_strokes(g.GRIMOIRE_BY_KEY.pyreball)
+        lines = fixtures.lua_strokes(self.lua, [[(p.x, p.y) for p in stroke.values()] for stroke in original.values()])
+        seal = self.lua.table_from({"strokes": lines})
+        self.assertEqual("pyreball", g.seal_canonical(seal)[0])
+        for stroke in lines.values():
+            for point in stroke.values():
+                point.y = 90
+        self.assertFalse(g.seal_ring_closed(lines))
+        self.assertIsNone(g.seal_canonical(seal))
+
+
 class RingInPiecesTests(unittest.TestCase):
     """A ring drawn in many pieces - redrawn bit by bit, a lopsided part erased and drawn again in short arcs - is closed
     when its pieces go all the way round (seal.lua assemble_ring); a ring left open stays open, and tells where its gap is."""
@@ -372,6 +467,55 @@ class RingInPiecesTests(unittest.TestCase):
     def setUpClass(cls):
         cls.lua = fixtures.load_mod()
         cls.closed = cls.lua.eval("seal_ring_closed")
+
+    def test_appending_an_arc_reuses_only_unchanged_combinations(self):
+        lua = load_reader(False)
+        lua.execute("""
+            function check_ring(lines)
+                local pauses = 0
+                recognizer_pause = function() pauses = pauses + 1 end
+                local ring, parts, open = SealRead.find_ring(lines)
+                recognizer_pause = nil
+                local ids = {}
+                if ring then for i in ipairs(lines) do if parts[i] then ids[#ids+1] = i end end end
+                return pauses, ring and ring.r, ring and ring.gap, ring and open, table.concat(ids, ",")
+            end
+        """)
+        scan = lua.globals().check_ring
+        rng = random.Random(72)
+        bars = [[(65 + j, 60 + i * 4) for j in range(50)] for i in range(14)]
+        raw = [_arc(90, 90, 70, 0, math.tau, rng)] + bars
+        page = fixtures.lua_strokes(lua, raw)
+        cold = scan(page)
+        self.assertGreater(cold[0], 0)  # a large scan can give up the frame
+        self.assertEqual((0, *cold[1:]), scan(page))
+        more = _arc(90, 90, 82, 0, math.tau, rng)
+        page[len(page)+1] = fixtures.lua_strokes(lua, [more])[1]
+        extended = scan(page)
+        direct = scan(fixtures.lua_strokes(lua, raw + [more]))
+        self.assertEqual(direct[1:], extended[1:])
+        self.assertLess(extended[0], direct[0] / 2)
+        self.assertGreater(extended[1], cold[1])
+        # A change in place must be detected even when no points were added or removed.
+        for point in page[len(page)].values():
+            point.x = 62
+        edited = scan(page)
+        self.assertGreater(edited[0], 0)
+        self.assertEqual(cold[1], edited[1])
+        page[len(page)] = None
+        self.assertEqual(cold[1:], scan(page)[1:])
+
+    def test_short_repairs_are_checked_even_when_all_big_arcs_are_unchanged(self):
+        rng = random.Random(49)
+        gap = .34
+        raw = [_arc(90, 90, 60, gap, math.tau, rng)]
+        raw += [[(73 + j, 75 + i * 5) for j in range(34)] for i in range(6)]
+        page = fixtures.lua_strokes(self.lua, raw)
+        self.assertFalse(self.closed(page))
+        page[8] = fixtures.lua_strokes(self.lua, [_arc(90, 90, 60, 0, gap, rng)])[1]
+        self.assertTrue(self.closed(page))
+        page[8] = None
+        self.assertFalse(self.closed(page))
 
     def test_a_ring_in_many_pieces_is_closed(self):
         rng = random.Random(31)
@@ -469,7 +613,7 @@ def run_checks():
     return unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(
         unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
                            for cls in (FlickerShapeTests, ConcealmentIsNotCrystalTests, ModifierAcceptanceTests, WaterIsNotWindTests, TwinSignsTests,
-                                       TroubleMarksTests, RingInPiecesTests, TrySealTests))
+                                       TroubleMarksTests, CompoundCircles, RingInPiecesTests, TrySealTests))
     ).wasSuccessful()
 
 

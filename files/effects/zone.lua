@@ -96,21 +96,53 @@ MODES.whirlpool = function( e, p, age, x, y )
 	end
 end
 
+-- One clock travels with each stopped projectile. Two circles must not add two frames
+-- of lifetime per tick, or release one another's shots when either circle ends.
+local function pause_shot( vel, proj )
+	ComponentSetValue2( vel, "mVelocity", 0, 0 )
+	local lifetime = ComponentGetValue2( proj, "lifetime" )
+	if lifetime > 0 then ComponentSetValue2( proj, "lifetime", lifetime + 1 ) end -- -1 is endless
+end
+
+local function stop_shot( id, vel, proj, frames )
+	for _, child in ipairs( EntityGetAllChildren( id ) or {} ) do
+		if EntityGetName( child ) == "witch_zone_stopped" then
+			effect_extend( child, frames )
+			return
+		end
+	end
+	local vx, vy = ComponentGetValue2( vel, "mVelocity" )
+	-- A shot frozen before this version has its original velocity on the projectile.
+	for _, comp in ipairs( EntityGetComponent( id, "VariableStorageComponent" ) or {} ) do
+		if ComponentGetValue2( comp, "name" ) == "witch_stopped" then
+			local a, b = ComponentGetValue2( comp, "value_string" ):match( "^([^,]+),([^,]+)$" )
+			vx, vy = tonumber( a ) or vx, tonumber( b ) or vy
+			EntityRemoveComponent( id, comp )
+		end
+	end
+	local px, py = EntityGetTransform( id )
+	local clock = effect_spawn( "zone", "stopped", px, py, { born = run_frame(), frames = frames, vx = vx, vy = vy } )
+	EntityAddChild( id, clock )
+	pause_shot( vel, proj )
+end
+
+MODES.stopped = function( e, p, age )
+	local id = EntityGetParent( e )
+	if id == 0 then EntityKill( e ); return end
+	local vel = EntityGetFirstComponentIncludingDisabled( id, "VelocityComponent" )
+	local proj = EntityGetFirstComponent( id, "ProjectileComponent" )
+	if age >= p.frames or not vel or not proj then
+		if vel then ComponentSetValue2( vel, "mVelocity", p.vx, p.vy ) end
+		EntityKill( e )
+	elseif age > 0 then
+		pause_shot( vel, proj )
+	end
+end
+
 -- Time Stop: inside, enemies and projectiles freeze for a few seconds
 MODES.time_stop = function( e, p, age, x, y )
 	local r = p.r
 	if age >= p.frames then
-		-- time goes on: the projectiles fly on as they were
-		for _, id in ipairs( EntityGetInRadiusWithTag( x, y, r + 40, "projectile" ) or {} ) do
-			for _, comp in ipairs( EntityGetComponent( id, "VariableStorageComponent" ) or {} ) do
-				if ComponentGetValue2( comp, "name" ) == "witch_stopped" then
-					local vx, vy = ( ComponentGetValue2( comp, "value_string" ) or "" ):match( "([-%d.e]+),([-%d.e]+)" )
-					local vel = EntityGetFirstComponent( id, "VelocityComponent" )
-					if vel and vx then ComponentSetValue2( vel, "mVelocity", tonumber( vx ), tonumber( vy ) ) end
-					EntityRemoveComponent( id, comp )
-				end
-			end
-		end
 		fx_ring( x, y, r, fx_color( "air", 0.8 ), 40, 60, 0.5 )
 		EntityKill( e )
 		return
@@ -118,28 +150,14 @@ MODES.time_stop = function( e, p, age, x, y )
 	if age == 0 then effect_sound( "magic", x, y ) end
 	if age % 10 == 0 then
 		for _, id in ipairs( creatures_in( x, y, r, p.owner ) ) do
-			local held = false
-			for _, child in ipairs( EntityGetAllChildren( id ) or {} ) do
-				if EntityGetName( child ) == "witch_held_time" then held = true end
-			end
-			if not held then hold_creature( id, p.frames - age, "time", "air", p.owner ) end
+			hold_creature( id, p.frames - age, "time", "air", p.owner )
 		end
 	end
 	for _, id in ipairs( EntityGetInRadiusWithTag( x, y, r, "projectile" ) or {} ) do
 		local vel = EntityGetFirstComponent( id, "VelocityComponent" )
 		local proj = EntityGetFirstComponent( id, "ProjectileComponent" )
 		if vel and proj and ComponentGetValue2( proj, "mWhoShot" ) ~= p.owner then
-			local stopped = false
-			for _, comp in ipairs( EntityGetComponent( id, "VariableStorageComponent" ) or {} ) do
-				if ComponentGetValue2( comp, "name" ) == "witch_stopped" then stopped = true end
-			end
-			if not stopped then
-				local vx, vy = ComponentGetValue2( vel, "mVelocity" )
-				EntityAddComponent2( id, "VariableStorageComponent", { name = "witch_stopped", value_string = vx .. "," .. vy } )
-			end
-			ComponentSetValue2( vel, "mVelocity", 0, 0 )
-			-- its time doesn't run out either
-			ComponentSetValue2( proj, "lifetime", ComponentGetValue2( proj, "lifetime" ) + 1 )
+			stop_shot( id, vel, proj, p.frames - age )
 		end
 	end
 	if age % 3 == 0 then edge( x, y, r, fx_color( "air", 0.7, 0.6 ), 28, -age * 0.002 ) end
@@ -271,22 +289,21 @@ MODES.labyrinth = function( e, p, age, x, y )
 	if done( e, p, age ) then return end
 	if age == 0 then effect_sound( "earth", x, y ) end
 	local r = p.r
-	local inside = {}
-	for id in effect_text( p.inside ):gmatch( "%d+" ) do inside[tonumber( id )] = true end
+	local inside = effect_targets( p.inside )
 	local now = {}
 	for _, id in ipairs( creatures_in( x, y, r + 30, 0, true ) ) do
 		local ex, ey = EntityGetTransform( id )
 		local dx, dy = ex - x, ey - y
 		local d = math.sqrt( dx * dx + dy * dy )
 		if d <= r then
-			now[#now + 1] = id
-		elseif inside[id] and d <= r + 30 then
+			now[#now + 1] = effect_link( id )
+		elseif effect_has_target( inside, id ) and d <= r + 30 then
 			-- out over the edge: back in on the opposite side
 			local k = ( r - 4 ) / d
-			EntitySetTransform( id, x - dx * k, y - dy * k )
+			effect_reposition( id, x - dx * k, y - dy * k )
 			fx_burst( ex, ey, fx_color( "vacuum", 0.6 ), 12, 40, 0.4 )
 			fx_burst( x - dx * k, y - dy * k, fx_color( "vacuum", 0.6 ), 12, 40, 0.4 )
-			now[#now + 1] = id
+			now[#now + 1] = effect_link( id )
 		end
 	end
 	effect_set( e, "inside", table.concat( now, "," ) )
@@ -301,44 +318,56 @@ end
 
 -- Leech Counterclock: time runs backwards for the creatures here - they walk back the way they came, the polymorphed
 -- turn back into what they were
-REWIND = REWIND or {}
-MODES.rewind = function( e, p, age, x, y )
-	local record = REWIND[e] or {}
-	REWIND[e] = record
+-- Keep each path on the creature. A VM-local table loses every step on load,
+-- and the creature's old ID may by then identify somebody else.
+local function record_step( id, e, key, p, age )
+	local x, y = EntityGetTransform( id )
+	local step = "|" .. ( age / 3 ) .. ":" .. x .. "," .. y
+	for _, child in ipairs( EntityGetAllChildren( id, "witch_rewind_path" ) or {} ) do
+		local path = effect_params( child )
+		if path.clock == key then
+			effect_set( child, "steps", path.steps .. step )
+			return
+		end
+	end
+	local child = effect_spawn( "zone", "rewind_path", x, y,
+		{ source = e, clock = key, born = p.born, frames = p.frames, steps = step } )
+	EntityAddTag( child, "witch_rewind_path" )
+	EntityAddChild( id, child )
+end
+
+MODES.rewind_path = function( e, p, age )
+	if done( e, p, age ) then return end
 	local half = math.floor( p.frames * 0.6 )
-	if age < half then
-		if age % 3 == 0 then
-			local snap = {}
-			for _, id in ipairs( creatures_in( x, y, p.r, p.owner ) ) do
-				local ex, ey = EntityGetTransform( id )
-				snap[id] = { ex, ey }
+	if age < half then return end
+	local id = EntityGetParent( e )
+	local source = effect_resolve( p.source, p.clock, "witch_zone_rewind" )
+	if id == 0 or not source then EntityKill( e ); return end
+	if source ~= p.source then effect_set( e, "source", source ) end
+	local count = math.ceil( half / 3 )
+	local k = count - 1 - math.floor( ( age - half ) * count / ( p.frames - half ) )
+	local sx, sy = p.steps:match( "|" .. k .. ":([^,]+),([^|]+)" )
+	if not sx then return end -- the creature was outside the circle for this step
+	local x, y = tonumber( sx ), tonumber( sy )
+	effect_reposition( id, x, y )
+	push_creature( id, 0, 0, true )
+	if age % 2 == 0 then fx_dot( x, y - 5, fx_color( "crystal", 0.5, 0.7 ), 0, 0, 0.5 ) end
+end
+
+MODES.rewind = function( e, p, age, x, y )
+	if done( e, p, age ) then return end
+	local half = math.floor( p.frames * 0.6 )
+	if age < half and age % 3 == 0 then
+		local key = effect_link( e )
+		for _, id in ipairs( creatures_in( x, y, p.r, p.owner ) ) do record_step( id, e, key, p, age ) end
+	elseif age == half then
+		for _, id in ipairs( creatures_in( x, y, p.r, p.owner, true ) ) do
+			for _, name in ipairs( { "POLYMORPH", "POLYMORPH_RANDOM", "POLYMORPH_UNSTABLE" } ) do
+				local comp = GameGetGameEffect( id, name )
+				if comp and comp ~= 0 then ComponentSetValue2( comp, "frames", 1 ) end
 			end
-			record[#record + 1] = snap
 		end
-	elseif age < p.frames then
-		if age == half then
-			for _, id in ipairs( creatures_in( x, y, p.r, p.owner, true ) ) do
-				for _, name in ipairs( { "POLYMORPH", "POLYMORPH_RANDOM", "POLYMORPH_UNSTABLE" } ) do
-					local comp = GameGetGameEffect( id, name )
-					if comp and comp ~= 0 then ComponentSetValue2( comp, "frames", 1 ) end
-				end
-			end
-			effect_sound( "magic", x, y )
-		end
-		-- back through the recorded positions, twice as fast
-		local k = #record - math.floor( ( age - half ) * #record / math.max( 1, p.frames - half ) )
-		local snap = record[math.max( 1, k )]
-		for id, pos in pairs( snap or {} ) do
-			if EntityGetIsAlive( id ) then
-				EntitySetTransform( id, pos[1], pos[2] )
-				push_creature( id, 0, 0, true )
-				if age % 2 == 0 then fx_dot( pos[1], pos[2] - 5, fx_color( "crystal", 0.5, 0.7 ), 0, 0, 0.5 ) end
-			end
-		end
-	else
-		REWIND[e] = nil
-		EntityKill( e )
-		return
+		effect_sound( "magic", x, y )
 	end
 	-- a clock whose hands run backwards
 	if age % 2 == 0 then edge( x, y, p.r, fx_color( "crystal", 0.5, 0.5 ), 12, 0 ) end
@@ -514,17 +543,18 @@ MODES.oblivion = function( e, p, age, x, y )
 		local ids = {}
 		for _, id in ipairs( victims( x, y, p.r, p.owner ) ) do
 			give_effect( id, MISC .. "effect_charm.xml", p.hold )
-			ids[#ids + 1] = id
+			ids[#ids + 1] = id .. ":" .. effect_link( id )
 		end
-		effect_set( e, "ids", table.concat( ids, "," ) )
 		p.ids = table.concat( ids, "," )
+		effect_set( e, "ids", p.ids )
 	end
 	if done( e, p, age ) then return end
 	if age == 0 then effect_sound( "curse", x, y ) end
 	if age % 12 == 0 then
-		for id in effect_text( p.ids ):gmatch( "%d+" ) do
-			id = tonumber( id )
-			if EntityGetIsAlive( id ) then
+		for token in effect_text( p.ids ):gmatch( "[^,]+" ) do
+			local old, key = token:match( "^(%d+):(link_%d+)$" )
+			local id = tonumber( token ) or effect_resolve( tonumber( old ), key )
+			if id and EntityGetIsAlive( id ) then
 				local ex, ey = EntityGetTransform( id )
 				fx_dot( ex + Random( -3, 3 ), ey - 14, fx_color( "smoke", 0.5, 0.7 ), Random( -5, 5 ), -8, 0.8 )
 			end

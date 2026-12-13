@@ -72,15 +72,14 @@ MODES.nova = function( e, p, age, x, y )
 		end
 	end
 	-- whoever the ring passes over is struck, once
-	local hit = {}
-	for id in effect_text( p.hit ):gmatch( "%d+" ) do hit[tonumber( id )] = true end
+	local hit = effect_targets( p.hit )
 	local lo, hi = math.min( r0, r ) - 4, math.max( r0, r ) + 4
 	local struck = false
 	for _, id in ipairs( creatures_in( x, y, hi, p.owner ) ) do
 		local ex, ey = EntityGetTransform( id )
 		local d = math.sqrt( ( ex - x ) ^ 2 + ( ey - y ) ^ 2 )
-		if d >= lo and not hit[id] then
-			hit[id] = true
+		if d >= lo and not effect_has_target( hit, id ) then
+			hit[effect_link( id )] = true
 			struck = true
 			local kind = "DAMAGE_PROJECTILE"
 			for k, v in pairs( look.damage or {} ) do
@@ -106,11 +105,7 @@ MODES.nova = function( e, p, age, x, y )
 			return bx, by, dx * force, dy * force, 0
 		end, e, x - hi, y - hi, x + hi, y + hi )
 	end
-	if struck then
-		local ids = {}
-		for id in pairs( hit ) do ids[#ids + 1] = id end
-		effect_set( e, "hit", table.concat( ids, "," ) )
-	end
+	if struck then effect_save_targets( e, "hit", hit ) end
 end
 
 -- The Sigil of the Sword (manifest.lua M.blade): a blade of the seal's element with its hilt in the caster's hand.
@@ -199,12 +194,11 @@ MODES.slash = function( e, p, age )
 	if p.volley and p.released ~= 1 and progress >= release then blade_volley( e, p, x, y, angle, reach ) end
 
 	local look = DICTIONARY_LOOKS[p.element] or {}
-	local hit, struck = {}, false
-	for id in effect_text( p.hit ):gmatch( "%d+" ) do hit[tonumber( id )] = true end
+	local hit, struck = effect_targets( p.hit ), false
 	for _, id in ipairs( creatures_in( x, y, swept_reach + 4, owner ) ) do
 		local ex, ey = EntityGetTransform( id )
-		if not hit[id] and cuts( ex, ey ) then
-			hit[id], struck = true, true
+		if cuts( ex, ey ) and not effect_has_target( hit, id ) then
+			hit[effect_link( id )], struck = true, true
 			local power = p.power or 1
 			local slice = math.max( 0.1, 0.35 + 0.2 * ( p.force or 0 ) )
 			for kind, amount in pairs( look.damage or {} ) do
@@ -218,11 +212,7 @@ MODES.slash = function( e, p, age )
 			fx_burst( ex, ey, effect_color( p.element, 0.8 ), 10, 50, 0.2 )
 		end
 	end
-	if struck then
-		local ids = {}
-		for id in pairs( hit ) do ids[#ids + 1] = id end
-		effect_set( e, "hit", table.concat( ids, "," ) )
-	end
+	if struck then effect_save_targets( e, "hit", hit ) end
 	if watery then
 		local c, s = math.cos( angle ), math.sin( angle )
 		local vx, vy = -s * turn, c * turn

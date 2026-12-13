@@ -82,7 +82,7 @@ local cur          -- the book open, or opened last: seals holds completed pages
                    -- blank is the next empty page, edit is the draft or blank page being drawn on.
 local view         -- where the open book lies this frame (layout)
 local is_drawing = false
-local ink_debt = 0     -- ink drawn but not yet taken from the flasks (less than one cell)
+local ink_debt = {}    -- fractions of a cell already drawn, kept separately for each ink
 local result -- { text, frames }: temporary feedback for a drawing that stays editable
 local awakening -- { page, state }: a seal just recognized lights up on its page (awaken.lua)
 local note   -- { text, frames }: a word under the book
@@ -94,9 +94,10 @@ local drag -- { f = the sheet held, x0, y0, frames, moved, speed }: a page's cor
 local flip_wait = 0 -- frames before the next sheet may lift
 local notebook_box -- { x0, y0, x1, y1 }: gui area of the book, a click outside closes it
 local frozen_player -- the witch whose controls the book turned off, even if the player changes while pointing
+local last_player -- a previous form may return with a different ID after polymorph
 local wait_release = false -- a click that opened/closed the book or ended the calibration: controls stay frozen and nothing is
                            -- drawn until the button is released, so the wand doesn't fire
-local press_at              -- { x, y }: where the left button last went down; a panel button counts only a press begun on it
+local press_at              -- { x, y }: where the current left press began, through the frame of its release
 notebook_button_rects = {}  -- id -> { x, y, w, h } of the panel buttons (the tests press them where they are)
 local wiki = false          -- the book shows the wiki's grimoire (grimoire.lua) instead of the drawn seals
 local hover_entry           -- the grimoire page under the mouse: its effect is written under the book
@@ -123,14 +124,28 @@ local strap_flipping = false -- a leaf was flipping last frame (one starting jol
 local function set_controls_enabled( player, enabled )
 	local controls = player and EntityGetFirstComponentIncludingDisabled( player, "ControlsComponent" )
 	if not controls then return end
+	-- The component and its tags survive the witch being serialized during a
+	-- polymorph. Only release a lock that the book or its wheel took.
+	local tag = "witch_notebook_controls"
+	if enabled then
+		if not ComponentHasTag( controls, tag ) then return end
+		ComponentRemoveTag( controls, tag )
+		if player == frozen_player then frozen_player = nil end
+	else
+		if not ComponentHasTag( controls, tag ) then
+			if ComponentGetValue2( controls, "enabled" ) == false then return end
+			ComponentAddTag( controls, tag )
+		end
+		frozen_player = player
+	end
 	ComponentSetValue2( controls, "enabled", enabled )
-	frozen_player = not enabled and player or nil
 	if not enabled then
 		-- the disabled component keeps its last state, so release every button explicitly
 		for _, name in ipairs( FROZEN_BUTTONS ) do
 			ComponentSetValue2( controls, "mButtonDown" .. name, false )
 		end
 	end
+	return true
 end
 
 ---- the witch's books: which ones they carry, which is in hand ----
@@ -231,7 +246,6 @@ local function clear_page()
 	cur.edit.erase_index, cur.edit.erase_dirty = nil, nil
 	is_drawing = false
 	cur.erase_last_x, cur.erase_last_y = nil, nil
-	ink_debt = 0
 	result = nil
 	if cur.edit.draft == "1" then save_seal( cur, cur.edit_face - cur.def.intro ) end
 end
@@ -244,7 +258,7 @@ end
 
 -- the grimoire's pages in the open book: all of them, or the learned ones - those its pages hold; then the Discoveries,
 -- the resonances the witch has found (resonances.lua), a page each as the Test Book draws them
-local wiki_list_cache, wiki_list_key
+local wiki_list_cache, wiki_list_key, wiki_too_great
 local function wiki_list( st )
 	st = st or cur
 	if st.def.test then return TestBook.pages() end
@@ -253,10 +267,11 @@ local function wiki_list( st )
 	local key = st.key .. "|" .. learned .. "|" .. found
 	if wiki_list_key ~= key then
 		wiki_list_key = key
-		wiki_list_cache = {}
+		wiki_list_cache, wiki_too_great = {}, 0
 		for _, entry in ipairs( GRIMOIRE or {} ) do
-			if ( learned == "*" or is_learned( entry.key ) ) and book_holds( st.key, seal_book( entry ) ) then
-				wiki_list_cache[#wiki_list_cache + 1] = entry
+			if learned == "*" or is_learned( entry.key ) then
+				if book_holds( st.key, seal_book( entry ) ) then wiki_list_cache[#wiki_list_cache + 1] = entry
+				else wiki_too_great = wiki_too_great + 1 end
 			end
 		end
 		local have = resonance_found()
@@ -266,15 +281,6 @@ local function wiki_list( st )
 		end
 	end
 	return wiki_list_cache
-end
-
--- how many learned seals the open book's pages can't hold
-local function wiki_too_great()
-	local n = 0
-	for _, entry in ipairs( GRIMOIRE or {} ) do
-		if ( full_grimoire() or is_learned( entry.key ) ) and not book_holds( cur.key, seal_book( entry ) ) then n = n + 1 end
-	end
-	return n
 end
 
 local function wiki_color( entry )
@@ -473,13 +479,14 @@ local function paste_sheet( st, entry, ink )
 	st.seals[i] = { spell = data, name = entry.name, quality = quality, color = wiki_color( entry ), inks = ink == "ink" and "" or ink,
 		sheet = entry.key, tier = tostring( tier or "" ), fresh = "1" }
 	S.load_seal_strokes( st.seals[i] )
+	S.relocate_edit( st )
 	save_seal( st, i )
 	GlobalsSetValue( book_var( st.key, "seals" ), tostring( i ) )
 	-- the book opens on the new page
 	local p = st.def.intro + i
-	st.spread = st.def.round and p or math.ceil( p / 2 )
-	st.own_spread = st.spread
-	GlobalsSetValue( book_var( st.key, "spread" ), tostring( st.spread ) )
+	st.own_spread = st.def.round and p or math.ceil( p / 2 )
+	if not ( is_open and cur == st and wiki ) then st.spread = st.own_spread end
+	GlobalsSetValue( book_var( st.key, "spread" ), tostring( st.own_spread ) )
 end
 
 -- The book a sheet goes into: the book opened last if it holds the seal, else the first of the witch's books that does
@@ -519,11 +526,7 @@ local function tear_out( i )
 	for j = i, #cur.seals + 1 do save_seal( cur, j ) end -- the pages after it move up, the last one is cleared
 	GlobalsSetValue( book_var( cur.key, "seals" ), tostring( #cur.seals ) )
 	if cur.active == i then set_active( cur, 0 ) elseif cur.active > i then set_active( cur, cur.active - 1 ) end
-	if cur.edit == cur.blank then cur.edit_face = blank_page()
-	elseif cur.edit == cur.blank_next then cur.edit_face = last_blank_page()
-	else
-		for j, page in ipairs( cur.seals ) do if page == cur.edit then cur.edit_face = cur.def.intro + j break end end
-	end
+	S.relocate_edit( cur )
 	cur.spread = math.min( cur.spread, last_spread() )
 end
 
@@ -554,7 +557,7 @@ local function put_back_opened()
 	if not i then return end
 	opened.seal.draft = ""
 	save_seal( cur, i )
-	if opened.active and cur.active == 0 then set_active( cur, i ) end -- unless another seal awoke meanwhile
+	if opened.active and cur.active == 0 and cur.active_wiki == "" then set_active( cur, i ) end
 	if cur.edit == opened.seal then select_edit_page( blank_page() ) end
 end
 
@@ -575,6 +578,12 @@ local function open_seal( i, marking )
 		or ( "Editing " .. seal.name .. ": it awakens again when its ring is closed." ), frames = NOTE_FRAMES }
 end
 
+-- A choice in the open book has the same priority over pending readings as one made on the wheel.
+local function choose_page( st, id )
+	if type( id ) == "number" then set_active( st, id ) else set_active_wiki( st, id ) end
+	BookReading.keep_selection( st )
+end
+
 -- A click on a drawn seal's page makes it the active one, and a line drawn on from there opens it (cur.line_on:
 -- witch_notebook_line_on_seal); with "Mark" or the eraser chosen it is opened, the lasso or erasing begun with the same
 -- click
@@ -582,7 +591,7 @@ local function choose_seal( i )
 	if cur.marker_selected then open_seal( i, true )
 	elseif cur.eraser_selected then open_seal( i )
 	else
-		set_active( cur, i )
+		choose_page( cur, i )
 		cur.line_on = { i = i, x = press_at[1], y = press_at[2] }
 	end
 end
@@ -604,6 +613,8 @@ local function turn_pages( by )
 	if drag then return end -- a page held by its corner
 	local to = math.max( 1, math.min( last_spread(), cur.spread + queued + by ) )
 	if to == cur.spread + queued then return end
+	if is_drawing and cur.edit.draft == "1" then save_seal( cur, cur.edit_face - cur.def.intro ) end
+	if InputIsMouseButtonDown( MOUSE_LEFT ) or InputIsMouseButtonDown( MOUSE_RIGHT ) then wait_release = true end
 	queued = to - cur.spread
 	is_drawing, BookCompass.gesture, BookLine.gesture = false, nil, nil -- a line being drawn just ends
 	tear = nil
@@ -713,6 +724,7 @@ end
 -- the drawing stays on its page
 local function put_away()
 	witch_notebook_finish_erase()
+	press_at, cur.line_on = nil, nil
 	if wiki and not cur.def.test then toggle_wiki() end
 	cur.spread = cur.spread + queued
 	flips, queued, drag = {}, 0, nil
@@ -726,7 +738,7 @@ local function put_away()
 	result, awakening, note, tear = nil, nil, nil, nil
 end
 
--- 'key' is opened: the first time, at its beginning, and it turns through its first pages to the blank one
+-- On first open, turn through the introduction to the newest sheet or the blank page.
 local function open_book( key )
 	cur = load_book( key )
 	BookReading.resume( cur ) -- a page left being read when the game was saved
@@ -735,13 +747,16 @@ local function open_book( key )
 	cur.spread = math.max( 1, math.min( cur.spread, last_spread() ) )
 	if GlobalsGetValue( book_var( key, "opened" ), "" ) == "" then
 		GlobalsSetValue( book_var( key, "opened" ), "1" )
+		local latest = cur.seals[#cur.seals]
+		local target = latest and latest.fresh == "1" and spread_of( blank_page() - 1 ) or spread_of( blank_page() )
 		cur.spread = 1
-		turn_pages( spread_of( blank_page() ) - 1 )
+		turn_pages( target - 1 )
 		flip_wait = FIRST_OPEN_WAIT
 	end
 end
 
-local function open_notebook( key )
+local function open_notebook( key, player )
+	if not set_controls_enabled( player, false ) then return end
 	is_open = true
 	selected_ink = GlobalsGetValue( INK_VAR, "ink" )
 	if not INK_BY_KEY[selected_ink] then selected_ink = "ink" end
@@ -827,10 +842,9 @@ BookReading.on_read = function( job, out )
 	S.save_page( st )
 end
 
--- Returns the length of line added
-local function add_point( stroke, x, y, final )
-	cur.edit.erase_index = nil
-	if cur.edit.point_count >= MAX_POINTS then return 0 end
+-- Limit the segment itself before filling in its points. A fast drag or a ruler stroke can
+-- cross the entire page in a single frame, even with just one drop left.
+local function add_point( stroke, x, y, final, available )
 	local last = stroke[#stroke]
 	local d = 0
 	if last then
@@ -838,13 +852,19 @@ local function add_point( stroke, x, y, final )
 		-- less than a unit away (a small tick would come out shorter than drawn)
 		d = math.sqrt( ( x - last.x ) ^ 2 + ( y - last.y ) ^ 2 )
 		if d < ( final and 0.3 or 1 ) then return 0 end
-		local steps = math.floor( d )
+		local limit = math.min( available, MAX_POINTS - cur.edit.point_count )
+		if d > limit then
+			local t = limit / d
+			x, y, d = last.x + ( x - last.x ) * t, last.y + ( y - last.y ) * t, limit
+		end
+		local steps = math.max( 1, math.floor( d ) )
 		for i = 1, steps - 1 do
 			local t = i / steps
 			stroke[#stroke + 1] = { x = last.x + ( x - last.x ) * t, y = last.y + ( y - last.y ) * t }
 		end
 		cur.edit.point_count = cur.edit.point_count + steps - 1
 	end
+	cur.edit.erase_index = nil
 	stroke[#stroke + 1] = { x = x, y = y }
 	cur.edit.point_count = cur.edit.point_count + 1
 	promote_blank()
@@ -852,20 +872,29 @@ local function add_point( stroke, x, y, final )
 end
 
 -- The line drawn goes on to x, y - one begun if none is (the page as it was is kept for Undo); the ink it takes is spent
-local function pen_to( x, y, player )
+local function pen_to( x, y, player, final )
+	if cur.edit.point_count >= MAX_POINTS then
+		result = { text = "Page full - erase some lines to draw more", frames = RESULT_FRAMES }
+		return
+	end
 	if not is_drawing then
 		result = nil
 		BookUndo.remember( cur.edit )
 		cur.edit.strokes[#cur.edit.strokes + 1] = { ink = selected_ink }
 		is_drawing = true
 	end
-	ink_debt = ink_debt + add_point( cur.edit.strokes[#cur.edit.strokes], x, y ) * INK_PER_UNIT
-	if ink_debt >= 1 then
-		local spent = ink_spend( player, math.floor( ink_debt ), cur.edit.strokes[#cur.edit.strokes].ink )
-		ink_debt = ink_debt - spent
-		amounts[selected_ink] = ( amounts[selected_ink] or 0 ) - spent
-		if spent < 1 then amounts[selected_ink] = 0 end -- the flasks ran dry
+	local stroke = cur.edit.strokes[#cur.edit.strokes]
+	local key = stroke.ink
+	local have, debt = amounts[key] or 0, ink_debt[key] or 0
+	if have <= debt then return end
+	debt = debt + add_point( stroke, x, y, final, ( have - debt ) / INK_PER_UNIT ) * INK_PER_UNIT
+	local due = math.floor( debt + 1e-9 )
+	if due > 0 then
+		local spent = ink_spend( player, due, key )
+		amounts[key] = spent < due and 0 or have - spent
+		if amounts[key] <= 0 and InputIsMouseButtonDown( MOUSE_LEFT ) then wait_release = true end
 	end
+	ink_debt[key] = math.max( 0, debt - due )
 end
 
 local function end_stroke()
@@ -1014,11 +1043,18 @@ end
 -- again, as after any change. notebook_update reaches this by its global name.
 function witch_notebook_undo()
 	if wiki or turning() or K.menu or K.lasso then return end
+	-- A preview hasn't changed the page yet. Cancel it without spending ink or popping the previous stroke.
+	if BookLine.gesture or ( BookCompass.gesture and BookCompass.gesture.kind ~= "line" ) then
+		BookLine.gesture, BookCompass.gesture, wait_release = nil, nil, true
+		return
+	end
+	if cur.edit.erase_dirty or is_drawing then
+		is_drawing, wait_release = false, true
+		cur.erase_last_x, cur.erase_last_y, BookCompass.gesture = nil, nil, nil
+	end
 	witch_notebook_finish_erase()
 	local page, face = undo_page()
 	if not page then return end
-	-- the line being drawn is what is taken back: the button held draws nothing more till it is let go
-	if is_drawing then is_drawing, wait_release = false, true end
 	local i = face - cur.def.intro
 	if page.draft ~= "1" then
 		local awoke = cur.awoke
@@ -1046,20 +1082,24 @@ end
 
 ---- where the open book lies ----
 
+-- The Spellbook's narrower grimoire needs a second row of tabs and an extra line of description.
+local function room_below( def )
+	return wiki and def.key == "book" and 94 or 72
+end
+
 local function book_ui_scale( def, sw, sh )
 	local requested = D.requested_scale()
-	if requested <= 1 then return requested end
 	-- Leave room for the ink controls beside the cover and the navigation above and below it.
 	local width, height
 	if def.round then
 		width = 432 -- the quire's side column and its ink tools
 		height = 2 * ( def.page + def.gap + BOOK_LOOKS.quire.top ) + 4
 	else
-		local side = def.test and 90 or 42 -- the Test Book has a column of notes on each side
+		local side = def.test and 120 or 42 -- the Test Book has a column of notes on each side
 		width = 2 * ( def.page + def.gap + def.margin + side )
-		height = def.page + 2 * def.margin + ( def.test and 130 or 86 )
+		height = def.page + 2 * def.margin + ( def.test and 130 or 14 + room_below( def ) )
 	end
-	return math.min( requested, math.max( 1, math.min( sw / width, sh / height ) ) )
+	return math.min( requested, sw / width, sh / height )
 end
 
 -- A book lies open as a spread: two pages side by side, the spine between; the words over it and under it. It sits a
@@ -1067,7 +1107,7 @@ end
 local function layout_spread( def, sw, sh )
 	local size, m, spine = def.page, def.margin, 2 * def.gap
 	local left_x = math.floor( ( sw - 2 * size - spine ) / 2 )
-	local page_y = math.floor( math.max( m + 14, math.min( ( sh - size ) / 2, sh - size - m - 72 ) ) )
+	local page_y = math.floor( math.max( m + 14, math.min( ( sh - size ) / 2, sh - size - m - room_below( def ) ) ) )
 	local width = 2 * size + spine
 	return {
 		def = def, size = size, vertical = false, gap = def.gap, strips = def.strips, strip = size / def.strips,
@@ -1202,7 +1242,7 @@ function witch_notebook_pen( x, y, inside, ink, player )
 	if down and inside and ink >= 1 then
 		pen_to( x, y, player )
 	elseif is_drawing then
-		if inside and #cur.edit.strokes > 0 then add_point( cur.edit.strokes[#cur.edit.strokes], x, y, true ) end
+		if inside and ink >= 1 and #cur.edit.strokes > 0 then pen_to( x, y, player, true ) end
 		end_stroke() -- released the button, left the page or ran out of ink
 	end
 end
@@ -1477,6 +1517,11 @@ local function draw_page( face, pos, mx, my, still )
 	local i = face - cur.def.intro
 	local seal = not wiki and cur.seals[i]
 	local entry = wiki_entry( face )
+	if view.labels and not still then
+		-- The quire has no room for a title inside its round leaves.
+		local name = entry and entry.name or seal and seal.draft ~= "1" and seal.name
+		if name then D.text( label.x, label.y - 13, D.fitted( name, label.w ), GOLD_COLOR ) end
+	end
 	local over = over_page( pos, mx, my )
 	local id = seal and seal.draft ~= "1" and i or entry and not cur.def.test and full_grimoire() and entry.key
 	local star_hot
@@ -1677,9 +1722,7 @@ local function draw_ink_panel( mx, my, clicked )
 		local bx = x + BOOK_BOTTLE_W + 3 - w
 		left = math.min( left, bx - 2 )
 		notebook_button_rects[id] = { bx, by, w, h }
-		local p = press_at
-		return D.button( id, bx, by, label ) and p ~= nil
-			and p[1] >= bx - 2 and p[1] <= bx + w + 2 and p[2] >= by - 2 and p[2] <= by + h + 2
+		return D.button( id, bx, by, label ) and press_at ~= nil
 	end
 	local color = cur.eraser_selected and GOLD_COLOR or GREY
 	GuiColorSetForNextWidget( gui, color[1], color[2], color[3], 1 )
@@ -1791,24 +1834,33 @@ local function button_rows( x, y, width, buttons )
 	return clicked, y + 11
 end
 
--- Under the book in the grimoire: its sections to jump to, and what the seal under the mouse does. Returns the y below.
-local function draw_wiki_footer( x, y, width )
+-- Use the same space for progress at rest and the effect under the pointer. Neither can push
+-- a section button off screen. The quire has room for this text beside its lid.
+local function draw_wiki_info( x, y, width )
+	if note then return paragraph( x, y, width, note.text, GOLD_COLOR ) end
+	if hover_entry then return paragraph( x, y, width, hover_entry.effect, LIGHT_TEXT ) end
+	local list = wiki_list()
+	local great = wiki_too_great
 	if not full_grimoire() then
-		local learned = 0
-		for _, entry in ipairs( wiki_list() ) do if not entry.resonance then learned = learned + 1 end end
+		local learned = great
+		for _, entry in ipairs( list ) do if not entry.resonance then learned = learned + 1 end end
 		y = paragraph( x, y, width, "Seals learned: " .. learned .. " of " .. #( GRIMOIRE or {} )
-			.. " - sheets lie around the world and are sold in the Holy Mountains", NOTE_COLOR )
+			.. " - find sheets in the world and in Holy Mountain shops", GREY )
 	end
-	local great = wiki_too_great()
-	if great > 0 then y = paragraph( x, y, width, great .. " more too great for the " .. cur.def.name .. "'s pages", NOTE_COLOR ) end
+	if great > 0 then y = paragraph( x, y, width, "Too large for the " .. cur.def.name .. ": " .. great, GREY ) end
 	-- the resonances found, and a clue to one not found yet (another as more are found)
 	if not full_grimoire() then
 		local have, unfound = resonance_found(), {}
 		for _, r in ipairs( RESONANCES ) do if not have[r.key] then unfound[#unfound + 1] = r end end
 		local text = "Resonances found: " .. ( #RESONANCES - #unfound ) .. " of " .. #RESONANCES
 		if #unfound > 0 then text = text .. " - a clue: " .. unfound[( #RESONANCES - #unfound ) % #unfound + 1].hint end
-		y = paragraph( x, y, width, text, NOTE_COLOR )
+		y = paragraph( x, y, width, text, GREY )
 	end
+	return y
+end
+
+-- Under the book in the grimoire: its sections to jump to, and what the seal under the mouse does. Returns the y below.
+local function draw_wiki_footer( x, y, width )
 	local tabs = wiki_sections()
 	local page = spread_faces( cur.spread )
 	if cur.def.round then page = cur.spread end
@@ -1821,10 +1873,11 @@ local function draw_wiki_footer( x, y, width )
 	end
 	local clicked
 	clicked, y = button_rows( x, y, width, buttons )
-	if clicked and not buttons[clicked].here then turn_pages( spread_of( buttons[clicked].page ) - cur.spread ) end
-	y = y + 3
-	if hover_entry then y = paragraph( x, y, width, hover_entry.effect, LIGHT_TEXT ) end
-	return y
+	if clicked and ( not buttons[clicked].here or queued ~= 0 ) then
+		turn_pages( spread_of( buttons[clicked].page ) - cur.spread - queued )
+	end
+	local below = draw_wiki_info( x, view.labels and view.head.y + 44 or y + 3, width )
+	return math.max( y, below )
 end
 
 ---- the Test Book's sections (test_book.lua TestBook.sections): its groups and the group's items over the book, the
@@ -1925,7 +1978,9 @@ end
 -- the drawn seal's notes, told close: what appears with its numbers and the seal's quality if it isn't flawless, then
 -- each sign ('hints': with what shows it), the inks, the seals cast with it
 local function seal_rows( seal, hints )
-	if seal.notes_of ~= seal.spell then seal.notes, seal.notes_of = spell_notes( seal.spell ), seal.spell end
+	if seal.notes_of ~= seal.spell then
+		seal.notes, seal.notes_of, seal.note_page = spell_notes( seal.spell ), seal.spell, nil
+	end
 	local what, rows = {}, {}
 	for _, line in ipairs( seal.notes ) do
 		if line.kind == "head" or line.kind == "body" then
@@ -1936,36 +1991,70 @@ local function seal_rows( seal, hints )
 			rows[#rows + 1] = { text = line.text, look = NOTE_LOOK[line.kind] or NOTE_LOOK.body }
 		end
 	end
-	local quality = ( seal.quality ~= "" and seal.quality ~= "Flawless seal!" ) and ( ". " .. seal.quality ) or ""
-	table.insert( rows, 1, { text = table.concat( what, "; " ):gsub( "; ", ": ", 1 ) .. quality, look = NOTE_LOOK.body } )
+	if seal.quality ~= "" and seal.quality ~= "Flawless seal!" then what[#what + 1] = seal.quality end
+	for i, text in ipairs( what ) do
+		if i > 1 then text = text:gsub( "^%l", string.upper ) end
+		if i < #what and not text:find( "[%.!?]$" ) then text = text .. "." end
+		what[i] = text
+	end
+	table.insert( rows, 1, { text = table.concat( what, " " ), look = NOTE_LOOK.body } )
 	return rows
 end
 
--- Under the book, the drawn seal under the mouse: what it does (spell_notes.lua). Where the screen is too short for it,
--- beside the book ('beside': x, y, w of a column there), and then without what shows the signs. Returns the y below.
+-- Prefer full explanations below the book, then beside it. On a small screen even the shorter descriptions may
+-- overflow. Wrap them with the same font used on the page and show as many lines as fit, with keys for the rest.
 local function draw_seal_notes( x, y, width, seal, beside )
-	local places = {}
+	local best
 	for _, hints in ipairs( { true, false } ) do
-		places[#places + 1] = { x, y, width, hints }
-		if beside then places[#places + 1] = { beside.x, beside.y, beside.w, hints } end
+		local rows = seal_rows( seal, hints )
+		for _, place in ipairs( { { x = x, y = y, w = width }, beside } ) do
+			local lines = {}
+			function lines:text( _, _, text, color ) self[#self + 1] = { text, color } end
+			for _, row in ipairs( rows ) do D.wrapped( lines, 0, 0, place.w, row.text, row.look[1] ) end
+			local top = place.y
+			if place == beside then top = math.max( 2, math.min( top, view.screen_h - 2 - #lines * 10 ) ) end
+			local capacity = math.floor( ( view.screen_h - 2 - top ) / 10 )
+			if #lines > capacity then capacity = capacity - 1 end -- page counter and key hint
+			local pages = math.ceil( #lines / math.max( 1, capacity ) )
+			if pages == 1 or not hints and ( not best or pages < best.pages ) then
+				best = { x = place.x, top = top, w = place.w, lines = lines, capacity = capacity, pages = pages }
+			end
+			if pages == 1 then break end
+		end
+		if best and best.pages == 1 then break end
 	end
-	local at, rows
-	for _, place in ipairs( places ) do
-		rows = seal_rows( seal, place[4] )
-		local lines = 0
-		for _, row in ipairs( rows ) do lines = lines + line_count( row.text, place[3] ) end
-		at = place
-		if place[2] + 10 * lines <= view.screen_h - 2 then break end
+	x, y = best.x, best.top
+	local first = 1
+	if best.pages > 1 then
+		local up, down, keys = book_note_keys()
+		local page = math.min( seal.note_page or 1, best.pages )
+		if not book_undo_pressed() then
+			if InputIsKeyJustDown( up ) then page = ( page - 2 ) % best.pages + 1 end
+			if InputIsKeyJustDown( down ) then page = page % best.pages + 1 end
+		end
+		seal.note_page = page
+		first = ( page - 1 ) * best.capacity + 1
+		local hint = page .. "/" .. best.pages .. "  " .. keys
+		if D.text_width( "Notes " .. hint ) <= best.w then hint = "Notes " .. hint end
+		D.text( x, y, hint, GOLD_COLOR )
+		y = y + 10
 	end
-	x, y, width = at[1], at[2], at[3]
-	for _, row in ipairs( rows ) do y = paragraph( x, y, width, row.text, row.look[1] ) end
+	for i = first, math.min( #best.lines, first + best.capacity - 1 ) do
+		local line = best.lines[i]
+		D.text( x, y, line[1], line[2] )
+		y = y + 10
+	end
 	return y
 end
 local function draw_test_notes( face, x, width )
 	local entry = face > 0 and wiki_entry( face )
 	if not entry then return end
-	local y = view.back.y
-	for _, line in ipairs( TestBook.notes( entry ) ) do
+	local notes, h = TestBook.notes( entry ), 0
+	for _, line in ipairs( notes ) do
+		h = h + ( NOTE_LOOK[line.kind] or NOTE_LOOK.body )[2] + line_count( line.text, width ) * 10
+	end
+	local y = math.max( 2, math.min( view.back.y, view.screen_h - h - 2 ) )
+	for _, line in ipairs( notes ) do
 		local look = NOTE_LOOK[line.kind] or NOTE_LOOK.body
 		y = paragraph( x, y + look[2], width, line.text, look[1] )
 	end
@@ -2114,24 +2203,29 @@ local function draw_book_tabs( x, y, width, carried )
 	return clicked and keys[clicked], below
 end
 
--- 'menu_click': the click closed the Mark menu (book_marks.lua) - an ink under it is picked still
-local function draw_book( mx, my, clicked, carried, menu_click )
-	local size = view.size
-	D.begin( gui )
-	hover_entry, hover_text, hover_seal, K.doubt_at = nil, nil, nil, nil
-
+-- Ask Noita which button is under the real pointer before trusting the pen coordinates.
+-- Otherwise the very click needed to calibrate the pen could close the book or draw on it.
+function M.draw_header( carried, clicked )
+	D.begin( gui, press_at )
 	-- the names over the book: the books the witch carries, the grimoire; recalibration on the right
-	local recalibrate = "[Line not under the cursor?]"
+	local recalibrate = "[Calibrate mouse]"
 	local recal_w = D.text_width( recalibrate )
 	local switch, head_below = draw_book_tabs( view.head.x, view.head.y, view.head.w - ( view.def.round and 0 or recal_w + 10 ), carried )
-	local top = math.min( view.head.y, view.cover.y )
-	if cur.def.test then top = math.min( top, draw_test_head( view.head.x, view.head.y, view.head.w ) ) end
 	local recal_x, recal_y = view.head.x + view.head.w - recal_w, view.head.y
 	if view.def.round then recal_x, recal_y = view.head.x, head_below + 2 end
 	GuiColorSetForNextWidget( gui, 0.6, 0.6, 0.6, 1 )
-	if D.button( BUTTON.RECALIBRATE, recal_x, recal_y, recalibrate, 20 ) and not turning() then
+	if D.button( BUTTON.RECALIBRATE, recal_x, recal_y, recalibrate, 20, clicked ) and not turning() then
 		M.start()
 	end
+	return switch
+end
+
+-- 'menu_click': the click closed the Mark menu (book_marks.lua) - an ink under it is picked still
+local function draw_book( mx, my, clicked, switch, menu_click )
+	local size = view.size
+	hover_entry, hover_text, hover_seal, K.doubt_at = nil, nil, nil, nil
+	local top = math.min( view.head.y, view.cover.y )
+	if cur.def.test then top = math.min( top, draw_test_head( view.head.x, view.head.y, view.head.w ) ) end
 
 	-- the cover (the quire's case, its strap swinging under it) and the pages' edges
 	D.image( view.cover.x, view.cover.y, book_cover_image( cur.def ), 45 )
@@ -2183,7 +2277,7 @@ local function draw_book( mx, my, clicked, carried, menu_click )
 	local back_name, on_name = book_key_name( turn_back ), book_key_name( turn_on )
 	local back_label, on_label = "< [" .. back_name .. "]", "[" .. on_name .. "] >"
 	if cur.def.round then back_label, on_label = "[" .. back_name .. "] Flip down", "[" .. on_name .. "] Flip up" end
-	if foot.grouped then D.text( foot.x, foot.y - 12, "Pages", NOTE_COLOR ) end
+	if foot.grouped then D.text( foot.x, foot.y - 12, "Pages", GREY ) end
 	GuiColorSetForNextWidget( gui, GREY[1], GREY[2], GREY[3], can_back and 1 or 0.35 )
 	if D.button( BUTTON.BACK, foot.x, foot.y, back_label ) and can_back then turn_pages( -1 ) end
 	GuiColorSetForNextWidget( gui, GREY[1], GREY[2], GREY[3], can_on and 1 or 0.35 )
@@ -2202,14 +2296,16 @@ local function draw_book( mx, my, clicked, carried, menu_click )
 			or "LMB - draw, RMB - erase, " .. book_compass_key_name() .. " - compass, " .. book_line_key_name() .. " - line" ) .. ", " .. open_hint .. " - close" )
 	local y = foot.y + 12
 	if foot.row then
-		D.centered( foot.x, foot.w, foot.y, hint, nil, 70 )
+		-- A remapped key can be much wider than A or D.
+		local margin = math.max( D.text_width( back_label ), D.text_width( on_label ) ) + 8
+		D.centered( foot.x, foot.w, foot.y, hint, nil, 2 * margin )
 	else
 		y = paragraph( foot.x, y, foot.w, hint, GREY ) + 2
 	end
 	local bottom
 	if wiki then
 		bottom = ( cur.def.test and draw_test_footer or draw_wiki_footer )( foot.x, y + 2, foot.w ) + 4
-		if note then bottom = paragraph( foot.x, bottom, foot.w, note.text, GOLD_COLOR ) end
+		if cur.def.test and note then bottom = paragraph( foot.x, bottom, foot.w, note.text, GOLD_COLOR ) end
 	else
 		y = draw_ink_warning( foot.x, y, foot.w )
 		if note then
@@ -2218,7 +2314,7 @@ local function draw_book( mx, my, clicked, carried, menu_click )
 			local w = math.min( NOTES_WIDTH, view.screen_w - view.right - 14 )
 			y = draw_seal_notes( foot.x, y, foot.w, hover_seal, w >= 80 and { x = view.right + 8, y = view.back.y, w = w } or nil )
 		elseif hover_text then
-			y = paragraph( foot.x, y, foot.w, hover_text, LIGHT_TEXT )
+			y = math.max( y, paragraph( foot.x, view.labels and view.head.y + 44 or y, foot.w, hover_text, LIGHT_TEXT ) )
 		end
 		bottom = math.max( foot.y + 36, y + 2 )
 	end
@@ -2252,9 +2348,18 @@ end
 
 function notebook_on_player_spawned( player )
 	shown_binds = {}
-	if frozen_player then release_controls( nil ) end
+	if is_open then close_notebook( nil ) elseif frozen_player then release_controls( nil ) end
 	BookWheel.reset()
-	-- the game may have been saved while the book was open
+	-- A save made while an older version's book was open has no component
+	-- marker. Keep its old spawn recovery once, only on existing book saves.
+	local migrated = "witch_notebook_tagged_controls"
+	if not GameHasFlagRun( migrated ) then
+		GameAddFlagRun( migrated )
+		if GameHasFlagRun( BOOK_GIVEN_FLAG ) and GlobalsGetValue( BOOK_OPEN_VAR, "" ) ~= "" then
+			local controls = EntityGetFirstComponentIncludingDisabled( player, "ControlsComponent" )
+			if controls then ComponentSetValue2( controls, "enabled", true ) end
+		end
+	end
 	set_controls_enabled( player, true )
 	-- every run starts with the Spellbook
 	if not GameHasFlagRun( BOOK_GIVEN_FLAG ) then
@@ -2322,6 +2427,11 @@ end
 
 -- A closed book can be selected from without disturbing cur, the last spread, the pen or the order of the seals.
 local function book_shortcuts( player, carried, open_key )
+	if last_player ~= player then
+		last_player = player
+		if is_open and player ~= frozen_player then close_notebook( player ) end
+		if player and player ~= frozen_player then set_controls_enabled( player, true ) end
+	end
 	local open_rmb = book_open_rmb()
 	local wheel_key = book_wheel_key( open_key )
 	local binds = open_key .. ( open_rmb and "+rmb" or "" ) .. "/" .. ( wheel_key or "-" )
@@ -2357,11 +2467,7 @@ local function book_shortcuts( player, carried, open_key )
 		if BookWheel.current then
 			set_controls_enabled( player, false )
 			local choice = BookWheel.step( gui )
-			if choice then
-				if choice.index then set_active( wheel.st, choice.index )
-				else set_active_wiki( wheel.st, choice.page.key ) end
-				BookReading.keep_selection( wheel.st )
-			end
+			if choice then choose_page( wheel.st, choice.index or choice.page.key ) end
 			if not BookWheel.current then release_controls( player ) end
 			return
 		end
@@ -2371,14 +2477,14 @@ local function book_shortcuts( player, carried, open_key )
 			close_notebook( player )
 		else
 			local key = book_to_open( player, carried )
-			if key then open_notebook( key ) end
+			if key then open_notebook( key, player ) end
 		end
 	elseif player and open_rmb and not is_open and not wait_release and not GameIsInventoryOpen()
 		and InputIsMouseButtonJustDown( MOUSE_RIGHT ) then
 		local key = book_to_open( player, carried, true )
-		if key then open_notebook( key ) end
+		if key then open_notebook( key, player ) end
 	elseif requested ~= "" and player and carried[requested] and not is_open then
-		open_notebook( requested )
+		open_notebook( requested, player )
 	end
 	if wait_release then
 		if not is_open then release_controls( player )
@@ -2405,7 +2511,7 @@ function witch_notebook_frame()
 		return
 	end
 
-	set_controls_enabled( player, false )
+	if not set_controls_enabled( player, false ) then close_notebook( player ); return end
 
 	local sw, sh = GuiGetScreenDimensions( gui )
 	if M.calibrating then
@@ -2432,8 +2538,12 @@ function witch_notebook_frame()
 	local ink = amounts[selected_ink] or 0
 	local mx, my = M.position( sw, sh ) -- calibration uses the real GUI dimensions
 	mx, my = mx / ui_scale, my / ui_scale -- the mouse in the book's units, where the pages are
-	if InputIsMouseButtonJustDown( MOUSE_LEFT ) then press_at = { mx, my } end
+	if InputIsMouseButtonJustDown( MOUSE_LEFT ) or ( not press_at and InputIsMouseButtonDown( MOUSE_LEFT ) ) then
+		press_at = { mx, my }
+	end
 	local clicked = not wait_release and InputIsMouseButtonJustDown( MOUSE_LEFT )
+	local switch = M.draw_header( carried, clicked )
+	if clicked and press_at.button then clicked, wait_release = false, true end
 
 	-- the menu of what circled lines are takes the click; the button held on doesn't draw or circle (book_marks.lua, by
 	-- its global name: this function has no upvalues to spare); an ink clicked is picked still (draw_book)
@@ -2455,12 +2565,14 @@ function witch_notebook_frame()
 		end
 	end
 
-	-- a key assigned to open the book closes it instead of turning a page
-	local turn_back, turn_on = book_turn_keys()
-	if any_key( { turn_back, KEY_LEFT }, open_key ) or InputIsMouseButtonJustDown( WHEEL_UP ) then turn_pages( -1 ) end
-	if any_key( { turn_on, KEY_RIGHT }, open_key ) or InputIsMouseButtonJustDown( WHEEL_DOWN ) then turn_pages( 1 ) end
-	-- Ctrl+Z (its key configurable) takes back the last change on the pages on view
-	if book_undo_pressed() then witch_notebook_undo() end
+	-- Undo wins a shared binding. A key assigned to open the book closes it instead of turning a page.
+	if book_undo_pressed() then
+		witch_notebook_undo()
+	else
+		local turn_back, turn_on = book_turn_keys()
+		if any_key( { turn_back, KEY_LEFT }, open_key ) or InputIsMouseButtonJustDown( WHEEL_UP ) then turn_pages( -1 ) end
+		if any_key( { turn_on, KEY_RIGHT }, open_key ) or InputIsMouseButtonJustDown( WHEEL_DOWN ) then turn_pages( 1 ) end
+	end
 	if tear then
 		tear.frames = tear.frames - 1
 		if tear.frames <= 0 then tear = nil end
@@ -2489,7 +2601,7 @@ function witch_notebook_frame()
 				local entry = wiki_entry( face )
 				if entry then
 					if full_grimoire() or cur.def.test then
-						set_active_wiki( cur, entry.key )
+						choose_page( cur, entry.key )
 					else
 						note = { text = entry.resonance and "A resonance you found: draw it again on a blank page to cast it."
 							or "A learned seal: redraw it on a blank page - the book will recognize it and cast it.", frames = NOTE_FRAMES }
@@ -2515,7 +2627,8 @@ function witch_notebook_frame()
 			select_edit_page( editable_page( front ) and front or back )
 		end
 	end
-	local edit_pos = not wiki and ( ( back == cur.edit_face and view.back ) or ( front == cur.edit_face and view.front ) )
+	local edit_pos = not wiki and editable_page( cur.edit_face ) == cur.edit
+		and ( ( back == cur.edit_face and view.back ) or ( front == cur.edit_face and view.front ) )
 	if not edit_pos then witch_notebook_finish_erase() end
 	if result then
 		-- the message fades; the drawing remains for correction
@@ -2546,5 +2659,6 @@ function witch_notebook_frame()
 		end
 	end
 
-	draw_book( mx, my, clicked, carried, menu_click )
+	draw_book( mx, my, clicked, switch, menu_click )
+	if not InputIsMouseButtonDown( MOUSE_LEFT ) then press_at = nil end
 end

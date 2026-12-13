@@ -26,7 +26,8 @@ local function seal( e, p, age, x, y )
 			local ex, ey = EntityGetTransform( id )
 			local oy = creature_body( id )
 			if not RaytraceSurfaces( x, y, ex, ey + oy ) then
-				hold_creature( id, p.frames - age, "water", "water", p.owner, { cage = e, cx = x, cy = y, oy = oy } )
+				hold_creature( id, p.frames - age, "water", "water", p.owner,
+					{ cage = e, cage_key = effect_link( e ), cx = x, cy = y, oy = oy } )
 				caught = caught + 1
 			end
 		end

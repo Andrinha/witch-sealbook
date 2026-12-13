@@ -42,6 +42,16 @@ function book_turn_keys()
 	return key_setting( "turn_back_key", 4 ), key_setting( "turn_on_key", 7 ) -- A, D
 end
 
+-- Only used when a hovered seal has more notes than fit at once. Three bindings can be busy while the book is open.
+local NOTE_KEYS = { { 82, 81, "Up/Down" }, { 75, 78, "PgUp/PgDn" }, { 74, 77, "Home/End" }, { 45, 46, "-/=" } }
+function book_note_keys()
+	local back, on = book_turn_keys()
+	local busy = { [back] = true, [on] = true, [book_open_key()] = true }
+	for _, pair in ipairs( NOTE_KEYS ) do
+		if not busy[pair[1]] and not busy[pair[2]] then return pair[1], pair[2], pair[3] end
+	end
+end
+
 -- Ctrl + this key takes back the last change on the pages (notebook.lua witch_notebook_undo)
 function book_undo_key()
 	return key_setting( "undo_key", 29 ) -- Z

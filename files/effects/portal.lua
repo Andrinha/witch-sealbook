@@ -3,10 +3,32 @@
 
 local MODES = {}
 PORTAL_COOLDOWN = PORTAL_COOLDOWN or {}
+local swept = -60
 
-local function partner( p )
-	local id = math.floor( ( p.partner or 0 ) + 0.5 )
-	if id ~= 0 and EntityGetIsAlive( id ) then return id end
+-- All windows share this VM. Forget old travelers even when nothing else
+-- comes through a particular window, especially short-lived projectiles.
+local function portal_frame()
+	local now = GameGetFrameNum()
+	if now - swept >= 60 or now < swept then
+		for id, until_frame in pairs( PORTAL_COOLDOWN ) do
+			if now < swept or until_frame <= now or not EntityGetIsAlive( id ) then PORTAL_COOLDOWN[id] = nil end
+		end
+		swept = now
+	end
+	return now
+end
+
+local function partner( e, p, age )
+	if not p.partner then return end
+	if p.partner == 0 and age % 15 ~= 0 then return end -- the other window may be in an unloaded chunk
+	local id = effect_resolve( p.partner, p.partner_key, "witch_portal_" .. p.mode )
+	if id and not p.partner_key then
+		-- Old windows kept only IDs. Upgrade an intact, reciprocal pair.
+		if effect_params( id ).partner ~= e then return end
+		effect_set( e, "partner_key", effect_link( id ) )
+	end
+	if ( id or 0 ) ~= p.partner then effect_set( e, "partner", id or 0 ) end
+	return id
 end
 
 -- an oval window frame of light, w x h, its glass shimmering
@@ -30,7 +52,7 @@ MODES.window = function( e, p, age, x, y )
 		EntityKill( e )
 		return
 	end
-	local other = partner( p )
+	local other = partner( e, p, age )
 	local open = math.min( 1, age / 20 )
 	window( x, y, 7, 12, age, p.element, open )
 	if not other then
@@ -39,15 +61,20 @@ MODES.window = function( e, p, age, x, y )
 		return
 	end
 	local ox, oy = EntityGetTransform( other )
-	local now = GameGetFrameNum()
+	local now = portal_frame()
 	for _, id in ipairs( creatures_in( x, y, 9, 0, true ) ) do
-		if ( PORTAL_COOLDOWN[id] or 0 ) <= now then
+		local ready = PORTAL_COOLDOWN[id] or 0
+		if ready <= now then
 			PORTAL_COOLDOWN[id] = now + 50
-			local ex, ey = EntityGetTransform( id )
-			EntitySetTransform( id, ox + ( ex - x ), oy + ( ey - y ) )
+			local ex, ey, rotation, sx, sy = EntityGetTransform( id )
+			EntitySetTransform( id, ox + ( ex - x ), oy + ( ey - y ), rotation, sx, sy )
 			fx_burst( x, y, effect_color( p.element, 0.8 ), 20, 50, 0.4 )
 			fx_burst( ox, oy, effect_color( p.element, 0.8 ), 20, 50, 0.4 )
 			effect_sound( "teleport", ox, oy )
+		else
+			-- Keep the original cooldown, and require a frame outside
+			-- before stepping back in. Standing still is one crossing.
+			PORTAL_COOLDOWN[id] = math.max( ready, now + 2 )
 		end
 	end
 end
@@ -60,15 +87,15 @@ MODES.hand = function( e, p, age, x, y )
 		return
 	end
 	if age == 0 then effect_sound( "teleport", x, y ) end
-	local other = partner( p )
+	local other = partner( e, p, age )
 	window( x, y, 4, 6, age, p.element, math.min( 1, age / 12 ) )
 	if not other then return end
 	local ox, oy = EntityGetTransform( other )
+	local now = portal_frame()
 	for _, id in ipairs( EntityGetInRadiusWithTag( x, y, 7, "projectile" ) or {} ) do
-		local now = GameGetFrameNum()
 		if ( PORTAL_COOLDOWN[id] or 0 ) <= now then
-			local px, py = EntityGetTransform( id )
-			EntitySetTransform( id, ox + ( px - x ), oy + ( py - y ) )
+			local px, py, rotation, sx, sy = EntityGetTransform( id )
+			EntitySetTransform( id, ox + ( px - x ), oy + ( py - y ), rotation, sx, sy )
 			fx_burst( ox, oy, effect_color( p.element, 0.8 ), 8, 40, 0.3 )
 		end
 		-- it has to leave the window it came out of before a window takes it again
@@ -97,7 +124,7 @@ MODES.door = function( e, p, age, x, y )
 	end
 	fx_dot( x - 6 + 12 * ( 1 - open ) * 0.8 + 2, y - 6, color_abgr_merge( 255, 220, 120, 255 ), 0, 0, 0.05 ) -- the knob
 	if age == 30 then
-		EntitySetTransform( owner, p.tx, p.ty )
+		effect_reposition( owner, p.tx, p.ty )
 		fx_burst( x, y - 6, glow, 30, 60, 0.5 )
 		fx_burst( p.tx, p.ty - 6, glow, 30, 60, 0.5 )
 		effect_sound( "teleport", p.tx, p.ty )

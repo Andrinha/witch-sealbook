@@ -141,6 +141,25 @@ class Notes(unittest.TestCase):
         cls.mod = load_mod()
         cls.pages = list(cls.mod.eval("TestBook.pages()").values())
 
+    def test_native_orbs_describe_their_actual_origin(self):
+        for element in ("vacuum", "beam", "thunder", "ball_lightning"):
+            page = f"element={element};form=levitation;b=float:1"
+            for flag, text in ((";floats=true", "hangs before you"), ("", "flies from the hand")):
+                self.assertIn(text, self.mod.eval("spell_notes")(page + flag)[1].text, element)
+
+    def test_mixed_ink_notes_tell_when_the_knights_can_see_a_seal(self):
+        notes = self.mod.eval("spell_notes")
+
+        def told(mix):
+            page = "element=fire;form=column;ink=" + mix
+            return " ".join(line.text for line in notes(page).values() if line.kind == "ink")
+
+        self.assertIn("still visible to the Knights (needs 50%)", told("clear:0.49"))
+        self.assertIn("hides the seal from the Knights", told("clear:0.5"))
+        self.assertIn("reduces the loss", told("oil:0.2"))
+        self.assertIn("Oil Ink (97%)", told("oil:0.97"))
+        self.assertNotIn("twice", told("blood:0.6,azure:0.4"))
+
     def test_every_page_tells_its_sign(self):
         notes = self.mod.eval("TestBook.notes")
         missing = []

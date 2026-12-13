@@ -241,7 +241,7 @@ local function sign_text( key, w, spell, how )
 	if own then
 		local ctx = { spell = spell, power = 1.5 }
 		if key == "grow" or key == "shrink" then return ( key == "grow" and "bigger, " or "smaller, " ) .. times( MANIFEST_SCALE.grown( ctx ) ) end
-		if key == "still" then return "lasts longer, " .. times( 1 + 0.4 * math.min( 2, w ) ) end
+		if key == "still" then return "lasts longer, " .. times( MANIFEST_SCALE.hold_time( ctx ) ) end
 		if key == "pierce" then return "more of it: +" .. math.min( 4, math.floor( w ) ) end
 		if key == "strong" then return "stronger" end
 		if key == "mimic" then return "follows the cursor", "move the mouse after casting" end
@@ -348,7 +348,14 @@ local function with_inks( spell, power )
 			end
 			if ink.lifetime then spell.lifetime = spell.lifetime + ink.lifetime * share end
 			if ink.range then spell.range = spell.range + ink.range * share end
-			words[#words + 1] = ink.name .. ( share < 0.95 and ( " (" .. math.floor( share * 100 + 0.5 ) .. "%)" ) or "" ) .. ": " .. ink.hint
+			local hint = ink.hint
+			if ink.hidden then
+				hint = share >= INK_HIDE_SHARE and "hides the seal from the Knights"
+					or "still visible to the Knights (needs " .. math.floor( INK_HIDE_SHARE * 100 ) .. "%)"
+			elseif ink.waterproof and share < 1 then
+				hint = "reduces the loss of power while wet"
+			end
+			words[#words + 1] = ink.name .. ( share < 1 and ( " (" .. math.floor( share * 100 + 0.5 ) .. "%)" ) or "" ) .. ": " .. hint
 				.. ( ink.wild and ", the numbers are its average" or "" )
 		end
 	end

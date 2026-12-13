@@ -20,6 +20,18 @@ local wiki_strokes = {} -- lighter copies of the grimoire's pages, made when fir
 
 function S.seal_var( st, i, field ) return book_var( st.key, "seal_" .. i .. "_" .. field ) end
 
+-- Inserting a sheet moves both blanks. Tearing out a page can also move an existing draft.
+function S.relocate_edit( st )
+	local start = st.def.intro
+	if st.edit == st.blank then st.edit_face = start + #st.seals + 1
+	elseif st.edit == st.blank_next then st.edit_face = start + #st.seals + 2
+	else
+		for i, page in ipairs( st.seals ) do
+			if page == st.edit then st.edit_face = start + i break end
+		end
+	end
+end
+
 -- Fill the four compass points before the diagonals. Reuse holes without moving the other seals.
 local STAR_ORDER = { 1, 3, 5, 7, 2, 4, 6, 8 }
 S.WHEEL_SIZE = #STAR_ORDER
@@ -40,13 +52,21 @@ local function save_star( st, i, slot )
 	GlobalsSetValue( S.seal_var( st, i, "starred" ), value )
 end
 
+local function save_wiki_stars( st )
+	local saved = {}
+	for key, pos in pairs( st.wiki_stars ) do saved[#saved + 1] = key .. "=" .. pos end
+	table.sort( saved )
+	GlobalsSetValue( book_var( st.key, "wiki_stars" ), table.concat( saved, "," ) )
+end
+
 local function load_stars( st )
 	local used, pending = {}, {}
 	st.wiki_stars = {}
 	for key, value in GlobalsGetValue( book_var( st.key, "wiki_stars" ), "" ):gmatch( "([^,=]+)=(%d+)" ) do
 		local slot = tonumber( value )
-		if slot > 0 and not used[slot] then
-			st.wiki_stars[key], used[slot] = slot, true
+		if slot > 0 and not st.wiki_stars[key] then
+			if used[slot] then pending[#pending + 1] = key
+			else st.wiki_stars[key], used[slot] = slot, true end
 		end
 	end
 	-- The first wheel saved every star as "1". Honor existing positions first, then give any
@@ -59,11 +79,16 @@ local function load_stars( st )
 			page.starred = ""
 		end
 	end
-	for _, i in ipairs( pending ) do
-		local slot = free_slot( used )
-		used[slot] = true
-		save_star( st, i, slot )
+	local moved = false
+	for _, id in ipairs( pending ) do
+		if type( id ) == "number" or not st.wiki_stars[id] then
+			local slot = free_slot( used )
+			used[slot] = true
+			if type( id ) == "number" then save_star( st, id, slot )
+			else st.wiki_stars[id], moved = slot, true end
+		end
 	end
+	if moved then save_wiki_stars( st ) end
 end
 
 -- A number identifies a drawn or pasted page. A string identifies a Grimoire entry, including
@@ -88,10 +113,7 @@ function S.toggle_star( st, id )
 		save_star( st, id, slot )
 	else
 		st.wiki_stars[id] = slot
-		local saved = {}
-		for key, pos in pairs( st.wiki_stars ) do saved[#saved + 1] = key .. "=" .. pos end
-		table.sort( saved )
-		GlobalsSetValue( book_var( st.key, "wiki_stars" ), table.concat( saved, "," ) )
+		save_wiki_stars( st )
 	end
 	return slot
 end
@@ -126,7 +148,7 @@ function S.save_seal( st, i )
 	for _, field in ipairs( SEAL_FIELDS ) do
 		local value = st.seals[i] and st.seals[i][field] or ""
 		if field == "strokes" and st.seals[i] then value = st.seals[i].sheet ~= "" and "" or strokes_encode( value ) end
-		if field == "inks" and st.seals[i] and st.seals[i].draft == "1" then value = strokes_encode_inks( st.seals[i].strokes ) end
+		if field == "inks" and st.seals[i] and st.seals[i].sheet == "" then value = strokes_encode_inks( st.seals[i].strokes ) end
 		if field == "marks" and st.seals[i] then value = st.seals[i].sheet ~= "" and "" or strokes_encode_marks( st.seals[i].strokes ) end
 		GlobalsSetValue( S.seal_var( st, i, field ), tostring( value ) )
 	end
@@ -138,7 +160,8 @@ function S.load_seal_strokes( seal )
 	if entry then
 		seal.strokes = S.wiki_page_strokes( entry )
 	else
-		seal.strokes = strokes_apply_marks( strokes_apply_inks( strokes_decode( seal.strokes ), seal.inks ), seal.marks )
+		seal.strokes = strokes_decode( seal.strokes, seal.inks, seal.marks )
+		if seal.sheet == "" then seal.inks = strokes_encode_inks( seal.strokes ) end
 	end
 end
 
@@ -147,8 +170,8 @@ function S.load( key )
 	if shelf[key] then return shelf[key] end
 	local st = { key = key, def = BOOKS[key], look = BOOK_LOOKS[key], seals = {} }
 	local function page_strokes( name )
-		local list = strokes_apply_inks( strokes_decode( GlobalsGetValue( book_var( key, name ), "" ) ), GlobalsGetValue( book_var( key, name .. "_inks" ), "" ) )
-		return strokes_apply_marks( list, GlobalsGetValue( book_var( key, name .. "_marks" ), "" ) )
+		return strokes_decode( GlobalsGetValue( book_var( key, name ), "" ), GlobalsGetValue( book_var( key, name .. "_inks" ), "" ),
+			GlobalsGetValue( book_var( key, name .. "_marks" ), "" ) )
 	end
 	st.blank = { strokes = page_strokes( "page" ) }
 	-- Older saves have no failure flag; a closed ring left on the blank page was a failed attempt.

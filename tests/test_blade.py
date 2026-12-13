@@ -184,6 +184,16 @@ class Blade(unittest.TestCase):
         saved = self.lua.eval("parse_spell_data")(self.lua.eval("seal_page_data")(page))
         self.assertLess(saved.behaviors.whirl, 0)
 
+    def test_explicit_extra_sign_counts_even_when_it_was_a_poor_match(self):
+        tree = seal_tree(self.lua, ["sword"], [("windsign", False)])
+        wind = tree.symbols[2]
+        wind.score = 0.6
+        extras = self.lua.globals().extra_behaviors
+        page = self.lua.globals().GRIMOIRE_BY_KEY.raincleaver
+        self.assertIsNone(extras(tree, page))
+        wind.marked = True
+        self.assertGreater(extras(tree, page).whirl, 0)
+
     def test_growing_blade_draws_its_hilt_and_tip_within_a_fixed_budget(self):
         self.lua.execute("""
             dofile_once("mods/witch_notebook/files/effects/blade_draw.lua")

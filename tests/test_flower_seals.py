@@ -134,6 +134,16 @@ class FlowerCasts(unittest.TestCase):
         self.assertGreater(made["light"], 40 * 60)
         self.assertFalse(list(lua.eval("W.errors").values()))
 
+    def test_short_lived_flowers_respond_to_stillness_without_changing_their_base_duration(self):
+        lua = world_runtime()
+        params = lua.eval("effect_params")
+        for element, frames in (("water", 108), ("storm", 108), ("ice", 108), ("shimmer", 108),
+                                ("fire", 480), ("plasma", 480), ("lava", 480)):
+            data = f"element={element};form=burst;manifest=bloom;precision=1"
+            for weight, factor in ((0, 1), (1, 1.4), (2, 1.8), (3, 1.8)):
+                flower = self.cast(lua, data + f";b=still:{weight}")
+                self.assertEqual(int(frames * factor), params(flower).frames, (element, weight))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -215,6 +215,20 @@ class InTheWorld(unittest.TestCase):
     def no_errors(self):
         self.assertEqual([], list(self.lua.eval("W.errors").values()))
 
+    def test_flying_watersculptures_uses_both_decorative_sigils(self):
+        g = self.lua.globals()
+        data = self.lua.eval('seal_page_data({ named = "flying_watersculptures", precision = 1, stability = 1 })')
+        for element in ("water", "ice"):
+            flock = self.cast(data.replace("element=water", "element=" + element))
+            self.assertEqual(4, len(flock))
+            members = [g.effect_params(e) for e in flock.values()]
+            self.assertCountEqual(["fish", "bird", "fish", "bird"], [p.shape for p in members])
+            self.assertEqual({element}, {p.element for p in members})
+        school = self.cast("element=water;form=burst;shape=fish")
+        self.assertEqual(["fish"] * 3, [g.effect_params(e).shape for e in school.values()])
+        g.simulate(12)
+        self.no_errors()
+
     def test_field_reflects_enemy_projectiles(self):
         self.cast("element=fire;form=field;b=reflect:1")
         self.lua.execute('''
@@ -315,6 +329,35 @@ class InTheWorld(unittest.TestCase):
             self.assertEqual(effect(element, "field"), ("field", "self"), element)
         for element in ("vacuum", "beam", "ball_lightning"):
             self.assertEqual(effect(element, "rain"), ("cloud", "sky"), element)
+
+    def test_native_projectiles_load_their_base_and_tolerate_repeated_vanilla_attributes(self):
+        g = self.lua.globals()
+        for name in ("orb_laseremitter_weak", "ball_lightning", "laser", "lightning"):
+            shot = g.EntityLoad(f"data/entities/projectiles/deck/{name}.xml", 0, 0)
+            self.assertTrue(g.EntityHasTag(shot, "projectile"), name)
+            self.assertEqual(1, len(g.EntityGetComponent(shot, "VelocityComponent")), name)
+            projectile = g.EntityGetFirstComponent(shot, "ProjectileComponent")
+            self.assertTrue(projectile, name)
+            self.assertGreater(g.ComponentGetValue2(projectile, "lifetime"), 0)
+        self.no_errors()
+
+    def test_native_orbs_hang_in_front_or_fly_from_the_hand_as_drawn(self):
+        g = self.lua.globals()
+        for element in ("vacuum", "beam", "thunder", "ball_lightning"):
+            for hanging in (True, False, True):
+                data = f"element={element};form=levitation;" + ("floats=true;" if hanging else "") + "b=float:1"
+                self.cast(data, tx=100, ty=g.GROUND - 8)
+                shot = self.entity_with("ProjectileComponent")
+                vel = g.EntityGetFirstComponent(shot, "VelocityComponent")
+                x = g.EntityGetTransform(shot)[0]
+                vx = g.ComponentGetValue2(vel, "mVelocity")[0]
+                if hanging:
+                    self.assertEqual(60, x, element)
+                    self.assertEqual(0, vx, element)
+                else:
+                    self.assertLess(x, 10, element)
+                    self.assertGreater(vx, 0, element)
+        self.no_errors()
 
     def record(self):
         """a new world, where the real particles (MATTER) and the cosmetic ones (COSMETIC) made from now on are kept:

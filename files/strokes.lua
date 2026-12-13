@@ -8,27 +8,43 @@ function strokes_encode( list )
 	for _, stroke in ipairs( list ) do
 		local pts = {}
 		for _, p in ipairs( stroke ) do pts[#pts + 1] = string.format( "%.1f,%.1f", p.x, p.y ) end
-		parts[#parts + 1] = table.concat( pts, " " )
+		if #pts > 0 then parts[#parts + 1] = table.concat( pts, " " ) end
 	end
 	return table.concat( parts, "|" )
 end
 
-function strokes_decode( text )
+function strokes_decode( text, inks, marks )
 	local list = {}
-	for part in ( text or "" ):gmatch( "[^|]+" ) do
+	if not text or text == "" then return list end
+	-- Old saves can contain empty strokes. Keep their slots until both
+	-- parallel records have been read so later lines still match their indices.
+	for part in ( text .. "|" ):gmatch( "([^|]*)|" ) do
 		local stroke = {}
-		for x, y in part:gmatch( "([-%d.]+),([-%d.]+)" ) do stroke[#stroke + 1] = { x = tonumber( x ), y = tonumber( y ) } end
-		if #stroke > 0 then list[#list + 1] = stroke end
+		for x, y in part:gmatch( "([-%d.]+),([-%d.]+)" ) do
+			local px, py = tonumber( x ), tonumber( y )
+			if px and py then stroke[#stroke + 1] = { x = px, y = py } end
+		end
+		list[#list + 1] = stroke
 	end
+	if inks then strokes_apply_inks( list, inks ) end
+	if marks then strokes_apply_marks( list, marks ) end
+	local kept = 0
+	for _, line in ipairs( list ) do
+		if #line > 0 then kept = kept + 1; list[kept] = line end
+	end
+	for i = #list, kept + 1, -1 do list[i] = nil end
 	return list
 end
 
 -- the strokes' inks <-> "ink,blood,ink"; one key alone is the ink of every stroke
 function strokes_encode_inks( list )
 	local keys, same = {}, true
-	for i, stroke in ipairs( list ) do
-		keys[i] = stroke.ink or "ink"
-		if keys[i] ~= keys[1] then same = false end
+	for _, stroke in ipairs( list ) do
+		if #stroke > 0 then
+			local key = stroke.ink or "ink"
+			keys[#keys + 1] = key
+			if key ~= keys[1] then same = false end
+		end
 	end
 	if #keys == 0 or ( same and keys[1] == "ink" ) then return "" end
 	return same and keys[1] or table.concat( keys, "," )
@@ -36,7 +52,7 @@ end
 
 function strokes_apply_inks( list, text )
 	local keys = {}
-	for key in ( text or "" ):gmatch( "[^,]+" ) do keys[#keys + 1] = key end
+	for key in ( ( text or "" ) .. "," ):gmatch( "([^,]*)," ) do keys[#keys + 1] = key end
 	for i, stroke in ipairs( list ) do
 		local key = keys[i] or ( #keys == 1 and keys[1] ) or "ink"
 		stroke.ink = INK_BY_KEY[key] and key or "ink"
@@ -47,9 +63,10 @@ end
 -- the strokes marked as symbols (seal.lua: stroke.mark = { kind, key }, one table for all the strokes of one symbol) <->
 -- "sign:light@1,2;sigil:fire@3": each mark with the strokes it holds
 function strokes_encode_marks( list )
-	local marks, of = {}, {}
-	for i, stroke in ipairs( list ) do
-		local mark = stroke.mark
+	local marks, of, i = {}, {}, 0
+	for _, stroke in ipairs( list ) do
+		if #stroke > 0 then i = i + 1 end
+		local mark = #stroke > 0 and stroke.mark
 		if mark then
 			if not of[mark] then
 				of[mark] = { mark.kind .. ":" .. mark.key }

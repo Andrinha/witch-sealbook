@@ -9,6 +9,7 @@
 INK_MATERIAL = "witch_ink"
 INK_FLASK = 1000     -- cells in a full flask
 INK_PER_UNIT = 0.1   -- cells spent per gui unit of line: a typical sigil costs about 65
+INK_HIDE_SHARE = 0.5 -- the share of the seal Clear Ink needs to hide it from the Knights
 INK_VAR = "witch_notebook.ink" -- the ink the book draws with
 local STARTING_FLAG = "witch_notebook_starting_ink"
 local FLASK_ENTITY = "mods/witch_notebook/files/entities/potion_ink.xml"
@@ -23,16 +24,16 @@ INKS = {
 		liquid = { 58, 42, 138 }, text = "Plain ink for seals: flasks lie around the world and are sold in the Holy Mountains." },
 	{ key = "blood", material = "witch_ink_blood", name = "Blood Ink", short = "blood", color = { 0.52, 0.05, 0.12 },
 		liquid = { 150, 18, 46 }, dye = "blood", force = 1.2, power = 0.6, wild = 0.5, backlash = 6,
-		hint = "twice the power, but it jumps; may hurt the witch",
-		text = "The seal is twice as strong and big, but unpredictable: its power jumps, and the ink may boil and hurt the witch." },
+		hint = "stronger, but erratic and may hurt the witch",
+		text = "Power varies with each cast. The ink can add a wild sign or boil over and hurt the witch." },
 	{ key = "azure", material = "witch_ink_azure", name = "Azure Ink", short = "azure", color = { 0.1, 0.36, 0.78 },
 		liquid = { 40, 130, 235 }, dye = "concentrated mana", lifetime = 1.4,
-		hint = "the spell lasts twice as long",
-		text = "The spell lasts twice as long: fire burns, shields stand, sculptures live." },
+		hint = "helps magic last longer",
+		text = "Extends the life of shots, shields and sculptures." },
 	{ key = "clear", material = "witch_ink_clear", name = "Clear Ink", short = "clear", color = { 0.42, 0.52, 0.68 },
 		liquid = { 170, 200, 235 }, alpha = 0.4, dye = "invisiblium", hidden = true,
-		hint = "the seal is invisible, the Knights Moralis are blind to it",
-		text = "The seal is invisible: no flash, projectiles barely show, the Knights Moralis do not see forbidden magic." },
+		hint = "hides magic from the Knights at 50% or more",
+		text = "Draw at least half the seal in Clear Ink to dim shots and hide forbidden magic from the Knights Moralis." },
 	{ key = "gold", material = "witch_ink_gold", name = "Golden Ink", short = "golden", color = { 0.64, 0.46, 0.06 },
 		liquid = { 235, 190, 60 }, dye = "gold", glow = true,
 		hint = "the seal and its magic glow in the dark",

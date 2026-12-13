@@ -218,8 +218,8 @@ local function stream( e, p, age )
 		return
 	end
 	local x, y = EntityGetTransform( owner )
-	local remote = tonumber( GlobalsGetValue( "witch_notebook.remote", "0" ) ) or 0
-	if remote > 0 and EntityGetIsAlive( remote ) then x, y = EntityGetTransform( remote ); y = y + 4 end
+	local remote = effect_remote( owner )
+	if remote then x, y = EntityGetTransform( remote ); y = y + 4 end
 	y = y - 4
 	local tx, ty = ComponentGetValue2( controls, "mMousePosition" )
 	local dx, dy = tx - x, ty - y
@@ -346,9 +346,7 @@ local function ball( e, p, age, x, y, profile )
 	if age >= p.frames then FlameFields.clear( e ); EntityKill( e ); return end
 	local x, y = p.ox, p.oy
 	EntitySetTransform( e, x, y )
-	-- effect_spawn may add a gold-ink light first; fire_effect adds the source last.
-	local lights = EntityGetComponent( e, "LightComponent" ) or {}
-	local light = lights[#lights]
+	local light = effect_find_light( e, "witch_flame_light", 255, 145, 45 )
 	if light then
 		local radius = p.hidden == 1 and 12 or 80
 		if ComponentGetValue2( light, "radius" ) ~= radius then

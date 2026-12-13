@@ -14,7 +14,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import player_signs as ps  # noqa: E402
 import run_tests as R  # noqa: E402
-from harness import MOD, load_mod  # noqa: E402
+from harness import GRIMOIRE_FILE, load_mod, read_mod_file  # noqa: E402
 
 UNDO_BUTTON = 900096   # notebook.lua BUTTON.UNDO
 CLEAR_BUTTON = 900099  # BUTTON.CLEAR
@@ -25,7 +25,7 @@ LCTRL, RCTRL = 224, 228   # Key_LCTRL (the straight line's key), Key_RCTRL
 
 def book():
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file(GRIMOIRE_FILE))
     G = lua.globals()
     R.open_book(G)
     return lua, G
@@ -64,6 +64,95 @@ def wait_reading(G):
 
 
 class Undo(unittest.TestCase):
+    def test_ctrl_z_wins_over_the_same_page_turn_key(self):
+        _, g = book()
+        R.draw_on_blank(g, [[(30, 30), (90, 30)]])
+        st = g.BookStore.load("book")
+        at = st.spread
+        g.settings["witch_notebook.turn_back_key"] = Z
+        ctrl_z(g)
+        self.assertEqual((at, 0), (st.spread, lines(g)))
+        g.pressed[Z] = True
+        g.notebook_update()
+        self.assertEqual(at - 1, st.spread)
+
+    def test_undo_cancels_the_preview_and_keeps_the_previous_stroke(self):
+        for key in (CTRL, SHIFT):
+            _, g = book()
+            R.draw_on_blank(g, [[(30, 30), (90, 30)]])
+            before = g.globals["witch_notebook.seal_1_strokes"]
+            ink = g.flask.witch_ink
+            g.keys_down[key] = g.left_down = g.left_just_down = True
+            g.mouse[1], g.mouse[2] = R.LEFT_X + 40, R.PAGE_Y + 60
+            g.notebook_update()
+            g.left_just_down = False
+            g.mouse[1] += 60
+            g.notebook_update()
+            ctrl_z(g)
+            g.left_down = g.keys_down[key] = False
+            g.notebook_update()
+            self.assertEqual(before, g.globals["witch_notebook.seal_1_strokes"])
+            self.assertFalse(g.BookStore.load("book").seals[1].compass)
+            self.assertEqual(ink, g.flask.witch_ink)
+            ctrl_z(g)
+            self.assertEqual(0, lines(g))
+
+    def test_undo_while_erasing_waits_for_release(self):
+        _, g = book()
+        R.draw_on_blank(g, [[(30, 90), (150, 90)]])
+        before = g.globals["witch_notebook.seal_1_strokes"]
+        g.mouse[1], g.mouse[2] = R.LEFT_X + 70, R.PAGE_Y + 90
+        g.right_down = True
+        g.notebook_update()
+        self.assertTrue(g.BookStore.load("book").seals[1].erase_dirty)
+        ctrl_z(g)
+        g.mouse[1] += 30
+        g.notebook_update()
+        g.right_down = False
+        g.notebook_update()
+        self.assertEqual(before, g.globals["witch_notebook.seal_1_strokes"])
+
+    def test_dragging_onto_a_tab_or_calibration_button_keeps_the_page_open(self):
+        _, g = book()
+        st = g.BookStore.load("book")
+        at = st.spread
+        for button in (900007, 900002, 900003):
+            g.left_down = g.left_just_down = True
+            g.mouse[1], g.mouse[2] = R.LEFT_X + 40, R.PAGE_Y + 60
+            g.notebook_update()
+            g.left_just_down = False
+            g.mouse[1] += 60
+            g.notebook_update()
+            g.left_down = False
+            g.buttons[button] = True
+            g.mouse[1], g.mouse[2] = 550, 20
+            g.notebook_update()
+            g.buttons[button] = False
+            g.notebook_update()
+            self.assertEqual(at, st.spread)
+            self.assertFalse(g.BookMouse.calibrating)
+        self.assertEqual(3, lines(g))
+        R.press_button(g, 900007)
+        self.assertNotEqual(at, st.spread)
+
+    def test_turning_mid_stroke_saves_the_line_and_does_not_draw_on_the_next_spread(self):
+        _, g = book()
+        g.left_down = g.left_just_down = True
+        g.mouse[1], g.mouse[2] = R.LEFT_X + 40, R.PAGE_Y + 60
+        g.notebook_update()
+        g.left_just_down = False
+        g.mouse[1] += 60
+        g.notebook_update()
+        g.pressed[7] = True
+        g.notebook_update()
+        g.pressed[7] = False
+        for _ in range(50):
+            g.notebook_update()
+        g.left_down = False
+        g.notebook_update()
+        self.assertGreater(len(g.globals["witch_notebook.seal_1_strokes"]), 8)
+        self.assertEqual("2", g.globals["witch_notebook.seals"])
+
     def test_lines_taken_back_one_by_one(self):
         lua, G = book()
         R.draw_on_blank(G, [[(40, 40), (60, 40)], [(40, 60), (60, 60)], [(40, 80), (60, 80)]])
@@ -337,6 +426,71 @@ class Compass(unittest.TestCase):
         for st in strokes[1:]:
             for p in st:
                 self.assertTrue(6 <= p.x <= 174 and 6 <= p.y <= 174)
+
+
+class PenInk(unittest.TestCase):
+    def test_a_fast_line_stops_at_the_last_drop_and_does_not_bill_another_ink(self):
+        for use_ruler in (False, True):
+            with self.subTest(ruler=use_ruler):
+                lua, G = book()
+                G.flask.witch_ink = 1
+                G.flask.witch_ink_gold = 40
+                path = [(15, 50), (155, 50)]
+                if use_ruler:
+                    straight(G, path)
+                else:
+                    # The mouse keeps moving with the button held as the first flask runs dry.
+                    draw(G, [path + [(140, 50), (120, 50), (100, 50)]])
+                self.assertEqual(0, G.flask.witch_ink)
+                self.assertEqual(1, lines(G))
+                self.assertEqual(40, G.flask.witch_ink_gold)
+                self.assertAlmostEqual(15 + 1 / G.INK_PER_UNIT, page_strokes(lua)[0][-1].x)
+                draw(G, [[(15, 60), (25, 60)]])
+                self.assertEqual("gold", G.BookStore.load("book").seals[1].strokes[2].ink)
+                self.assertEqual(39, G.flask.witch_ink_gold)
+
+    def test_mouse_release_pays_for_the_final_segment_and_counts_short_ticks(self):
+        lua, G = book()
+        G.flask.witch_ink = 20
+        G.mouse[1], G.mouse[2] = R.LEFT_X + 18, R.PAGE_Y + 70
+        G.left_down = True
+        G.notebook_update()
+        G.left_down = False
+        G.mouse[1] = R.LEFT_X + 138
+        G.notebook_update()
+        self.assertEqual(8, G.flask.witch_ink)
+        G.left_down = True
+        G.notebook_update()
+        G.left_down = False
+        G.mouse[1] += 0.5
+        G.notebook_update()
+        strokes = page_strokes(lua)
+        self.assertEqual(2, len(strokes[1]))
+        self.assertEqual(sum(map(len, strokes)), G.BookStore.load("book").seals[1].point_count)
+
+    def test_each_ink_pays_for_its_own_partial_cells_even_after_clear(self):
+        _, G = book()
+        G.flask.witch_ink_blood = 5
+        G.notebook_update()
+        draw(G, [[(20, 40), (29, 40)]])
+        R.pick_ink(G, 1)
+        draw(G, [[(20, 50), (22, 50)]])
+        self.assertEqual(5, G.flask.witch_ink_blood)
+        R.press_button(G, CLEAR_BUTTON)
+        R.pick_ink(G, 0)
+        draw(G, [[(20, 60), (21, 60)]])
+        self.assertEqual(999, G.flask.witch_ink)
+
+    def test_a_full_page_does_not_keep_adding_points_or_empty_lines(self):
+        lua, G = book()
+        path = [(10 if i % 2 == 0 else 170, 40) for i in range(35)]
+        draw(G, [path, [(50, 60), (70, 60)]])
+        seals = G.BookStore.load("book").seals
+        self.assertEqual(5000, seals[1].point_count)
+        self.assertEqual(1, len(seals[1].strokes))
+        self.assertEqual(5000, len(seals[1].strokes[1]))
+        ctrl_z(G)
+        self.assertEqual(0, seals[1].point_count)
 
 
 class StraightLine(unittest.TestCase):

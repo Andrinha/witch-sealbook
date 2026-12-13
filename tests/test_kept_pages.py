@@ -55,6 +55,100 @@ def reload(G):
 
 
 class KeptPages(unittest.TestCase):
+    def test_old_empty_lines_do_not_steal_the_next_lines_ink_or_mark(self):
+        for field in ("page", "page_2", "seal_1_strokes"):
+            with self.subTest(field=field):
+                G = load_mod().globals()
+                name = "witch_notebook." + field
+                prefix = name.removesuffix("_strokes")
+                if field.startswith("seal"):
+                    G.globals["witch_notebook.seals"] = "1"
+                    G.globals["witch_notebook.seal_1_spell"] = "element=water;form=bolt"
+                G.globals[name] = "|10,12 15,21||25,30|"
+                G.globals[prefix + "_inks"] = "ink,blood,oil,azure,gold"
+                G.globals[prefix + "_marks"] = "sigil:water@2;sign:link@4"
+                st = G.BookStore.load("book")
+                i = 2 if field == "page_2" else 1
+                G.BookStore.save_seal(st, i)
+                saved, _ = reload(G)
+                for page in (st.seals[i], saved.seals[i]):
+                    self.assertEqual(2, len(page.strokes))
+                    self.assertEqual("blood", page.strokes[1].ink)
+                    self.assertEqual("water", page.strokes[1].mark.key)
+                    self.assertEqual("azure", page.strokes[2].ink)
+                    self.assertEqual("link", page.strokes[2].mark.key)
+
+    def test_only_nonempty_strokes_count_in_all_three_records(self):
+        lua = load_mod()
+        G = lua.globals()
+        lines = lua.eval("""{
+            {ink="oil"}, {{x=0, y=2}, ink="gold"}, {ink="azure", mark={kind="sign", key="still"}},
+            {{x=-1, y=3}, ink="blood", mark={kind="sign", key="link"}}
+        }""")
+        self.assertEqual("0.0,2.0|-1.0,3.0", G.strokes_encode(lines))
+        self.assertEqual("gold,blood", G.strokes_encode_inks(lines))
+        self.assertEqual("sign:link@2", G.strokes_encode_marks(lines))
+        self.assertEqual(0, len(G.strokes_decode("||--,1|.1.1,2|")))
+
+    def test_first_open_stops_on_the_latest_sheet_even_with_a_full_spread(self):
+        lua = load_mod()
+        lua.execute('dofile_once("mods/witch_notebook/files/grimoire.lua")')
+        G = lua.globals()
+        G.book_set_owned("book")
+        G.globals["witch_notebook.pending_sheets"] = "watershot:ink;flame_shot:blood;"
+        R.open_book(G, to_blank=False)
+        st = G.BookStore.load("book")
+        self.assertEqual(2, len(st.seals))
+        self.assertEqual(st["def"].intro + 2, st.spread * 2)
+        for _ in range(91):  # seen for long enough after the introductory animation
+            G.notebook_update()
+        self.assertEqual("", st.seals[2].fresh)
+
+    def test_selecting_a_pasted_sheet_does_not_draw_on_a_blank_page(self):
+        lua = load_mod()
+        lua.execute('dofile_once("mods/witch_notebook/files/grimoire.lua")')
+        G = lua.globals()
+        G.book_set_owned("book")
+        G.notebook_update()  # cache the book before the witch finds a sheet
+        G.globals["witch_notebook.pending_sheets"] = "flame_shot:blood;"
+        R.open_book(G, to_blank=False)
+        view, side = G.notebook_view()
+        self.assertEqual("front", side)
+        R.click(G, view.back.x + 90, view.back.y + 90)
+        st = G.BookStore.load("book")
+        self.assertEqual(1, st.active)
+        self.assertEqual(1, len(st.seals))
+        self.assertEqual(st["def"].intro + 2, st.edit_face)
+        self.assertEqual(0, len(st.edit.strokes))
+        R.draw_on_blank(G, [[(30, 50), (50, 50)]])
+        R.toggle_book(G)
+        saved, _ = reload(G)
+        self.assertEqual("flame_shot", saved.seals[1].sheet)
+        self.assertEqual(1, saved.active)
+        self.assertEqual(3, len(saved.seals))
+        self.assertEqual(1, len(saved.seals[2].strokes))
+        self.assertEqual(0, len(saved.seals[3].strokes))
+
+    def test_sheets_shift_the_blanks_without_turning_the_open_grimoire(self):
+        lua = load_mod()
+        lua.execute('dofile_once("mods/witch_notebook/files/grimoire.lua")')
+        G = lua.globals()
+        G.book_set_owned("book")
+        R.open_book(G)
+        R.press_button(G, 900007)
+        st = G.BookStore.load("book")
+        self.assertEqual(1, st.spread)
+        G.globals["witch_notebook.pending_sheets"] = "watershot:ink;light_beam:ink;pyreball:gold;"
+        G.notebook_update()
+        self.assertEqual(1, st.spread)
+        self.assertEqual(st["def"].intro + 4, st.edit_face)
+        R.press_button(G, 900007)
+        view, side = G.notebook_view()
+        self.assertEqual("front", side)
+        R.click(G, view.back.x + 90, view.back.y + 90)
+        self.assertEqual("pyreball", st.seals[st.active].sheet)
+        self.assertEqual(3, len(st.seals))
+
     def test_a_seal_awakened_again_keeps_the_pages_after_it(self):
         _, G = book_with_three_seals()
         self.assertEqual(3, R.seal_count(G))
