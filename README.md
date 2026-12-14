@@ -55,7 +55,7 @@ With the closed book in hand, **hold R**, point towards a favorite and **release
 confirms. Return to the center or right-click to cancel. The next left-click in the world casts the chosen seal.
 The world keeps moving while you choose.
 
-![A clockwise turn on the seal wheel opens the next ring of favorites](docs/seal_wheel.gif)
+![Choosing a favorite on the seal wheel, scrolling to the next ring of favorites and casting Lightning column](docs/seal_wheel.gif)
 
 - Each ring has eight fixed directions. The first four favorites go up, right, down and left, then the
   diagonals fill in clockwise. A new favorite takes a free spot. The other seals stay in place.
