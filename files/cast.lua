@@ -265,8 +265,8 @@ SIGN_AMOUNTS = {
 	hold = function( w ) return { frames = 60 + 60 * w } end,
 	bind = function( w ) return { frames = 90 + 60 * w } end,
 	link = function( w ) return { jumps = math.floor( 1 + 2 * w ) } end,
-	gather = function( w ) return { cells = math.floor( 150 + 250 * w ) } end,
-	contain = function( w ) return { cells = math.floor( 300 + 300 * w ) } end,
+	gather = function( w ) return { cells = math.min( 1024, math.floor( 150 + 250 * w ) ) } end,
+	contain = function( w ) return { cells = math.min( 1024, math.floor( 300 + 300 * w ) ) } end,
 	launch = function( w ) return { speed = 1.8 + 0.4 * w } end,
 	reflect = function( w ) return { r = 14 + 6 * w } end, -- on a sphere; a field and a wave reflect within their own
 }
@@ -295,6 +295,23 @@ SIGN_CONVERTS = { crush = CRUSHED, build = REFORMED, soften = SOFTENED, purify =
 	melt = MOLTEN }
 -- what the Sign of Crushing does in this spell: Magma melts, the rest grinds
 local function crushes( spell ) return spell and spell.resonance == "magma" and MOLTEN or CRUSHED end
+-- Gathering and Orb can occur together even on old pages, or alongside
+-- a higher-priority resonance. Their liquid must have only one inventory.
+local function reservoir( projectile, cells, rate )
+	local sucker = EntityGetFirstComponentIncludingDisabled( projectile, "MaterialSuckerComponent" )
+	if sucker then
+		ComponentSetValue2( sucker, "barrel_size", math.max( cells, ComponentGetValue2( sucker, "barrel_size" ) ) )
+		ComponentSetValue2( sucker, "num_cells_sucked_per_frame", math.max( rate, ComponentGetValue2( sucker, "num_cells_sucked_per_frame" ) ) )
+		return
+	end
+	if not EntityGetFirstComponentIncludingDisabled( projectile, "MaterialInventoryComponent" ) then
+		EntityAddComponent2( projectile, "MaterialInventoryComponent", { drop_as_item = false, on_death_spill = true,
+			leak_on_damage_percent = 0 } )
+	end
+	EntityAddComponent2( projectile, "MaterialSuckerComponent", { material_type = 0, barrel_size = cells,
+		num_cells_sucked_per_frame = rate } )
+end
+
 local BEHAVIORS = {
 	pierce = function( projectile )
 		local proj = EntityGetFirstComponentIncludingDisabled( projectile, "ProjectileComponent" )
@@ -472,10 +489,7 @@ local BEHAVIORS = {
 	end,
 	-- Gathering, Collection: it draws in the liquid around it as it flies and pours it out where it ends
 	gather = function( projectile, w, spell, carrier )
-		EntityAddComponent2( projectile, "MaterialInventoryComponent", { drop_as_item = false, on_death_spill = true,
-			leak_on_damage_percent = 0 } )
-		EntityAddComponent2( projectile, "MaterialSuckerComponent", { material_type = 0, barrel_size = A.gather( w ).cells,
-			num_cells_sucked_per_frame = 3 } )
+		reservoir( projectile, A.gather( w ).cells, 3 )
 	end,
 	scatter = function( projectile, w )
 		local proj = EntityGetFirstComponentIncludingDisabled( projectile, "ProjectileComponent" )
@@ -483,10 +497,7 @@ local BEHAVIORS = {
 	end,
 	-- the Sign of Orb: a container for the liquid it gathers (the Water Orb)
 	contain = function( projectile, w, spell, carrier )
-		EntityAddComponent2( projectile, "MaterialInventoryComponent", { drop_as_item = false, on_death_spill = true,
-			leak_on_damage_percent = 0 } )
-		EntityAddComponent2( projectile, "MaterialSuckerComponent", { material_type = 0, barrel_size = A.contain( w ).cells,
-			num_cells_sucked_per_frame = 4 } )
+		reservoir( projectile, A.contain( w ).cells, 4 )
 		add_script( projectile, "contain.lua", 2 )
 	end,
 	purify = function( projectile, w )
@@ -789,7 +800,7 @@ local function place( ctx, at )
 end
 
 -- what a resonance's cast (resonance_cast.lua) works with
-KIT = { spawn = spawn, raw = spawn_raw, add_script = add_script, add_var = add_var, add_death_script = add_death_script,
+KIT = { reservoir = reservoir, spawn = spawn, raw = spawn_raw, add_script = add_script, add_var = add_var, add_death_script = add_death_script,
 	convert = convert, scale_size = scale_size, place = place }
 
 -- A long shot of an element (Flame Shot drawn round its sigil, manifest.lua M.flame_shot): its shots leave the hand

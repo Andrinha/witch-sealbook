@@ -29,7 +29,7 @@ for element, list in pairs( {
 	thunder = "electric", flicker = "sparkling,bright", air = "airy", sand = "earthen", phantasm = "ghostly",
 	plasma = "hot,bright", ice = "cold,wet", vacuum = "airy", stone = "earthen", beam = "bright", ball_lightning = "electric",
 	steam = "hot,wet", steamblast = "hot,wet", firestorm = "hot,airy", lava = "hot,earthen", sunfire = "hot,bright",
-	storm = "wet,airy", mud = "wet,earthen", shimmer = "wet,bright", sandstorm = "airy,earthen", frost = "cold,airy",
+	storm = "wet,airy,electric", mud = "wet,earthen", shimmer = "wet,bright", sandstorm = "airy,earthen", frost = "cold,airy",
 	smog = "hot,murky", fireworks = "hot,sparkling,bright",
 } ) do
 	RESONANCE_NATURES[element] = {}
@@ -72,6 +72,17 @@ RESONANCE_AMOUNTS = {
 	fireworks = function( pierce ) return { rockets = math.max( 2, math.min( 5, math.floor( pierce ) ) ) } end,
 	pillar = function( w ) return { blocks = math.floor( 3 + math.min( w, 2 ) ) } end,
 	sunburst = function( w ) return { r = math.floor( 50 + 20 * math.min( w, 2 ) ), blind = 180 } end,
+	rime_road = function( w ) return { steps = 10 + math.floor( 3 * math.min( w, 2 ) ), life = 360 } end,
+	rain_stitch = function( element )
+		local n = RESONANCE_NATURES[element] or {}
+		local extra = n.hot and "steam" or n.cold and "snow" or n.earthen and "sand"
+		return { frames = 240, reach = 54, wet = 180, extra = extra, glow = n.bright and 1 or nil }
+	end,
+	live_wire = function() return { frames = 150, reach = 144, width = 6, wet_width = 24 } end,
+	cistern = function( gather, contain )
+		return { cells = math.floor( 300 + 100 * math.min( gather + contain, 5 ) ), rate = 5, r = 50 }
+	end,
+	kettle = function( w ) return { frames = 180, r = 30 + math.floor( 6 * math.min( w, 2 ) ) } end,
 }
 local RA = RESONANCE_AMOUNTS
 
@@ -393,11 +404,72 @@ RESONANCES = {
 		end,
 		recipe = { forms = { "Ring" }, signs = { "detection" }, element = "light" },
 		hint = "The lights round you, with eyes for enemies." },
+	{ key = "cistern", name = "Cistern", on = set( "orb,hover" ), own = true,
+		needs = { gather = 0.5, contain = 0.5 }, consumes = { "contain", "gather" },
+		text = "bursts under pressure when full", recharge = 35,
+		lasts = function( life ) return math.min( 360, life + 90 ) end,
+		about = function( s )
+			local a = RA.cistern( w( s, "gather" ), w( s, "contain" ) )
+			return string.format( "Collection fills the Orb with up to %d cells of liquid. It spills when it ends. "
+				.. "Fill it to the brim to burst early and push creatures away within %d px", a.cells, a.r )
+		end,
+		recipe = { forms = { "Hanging", "Orb" }, signs = { "orb", "collection" }, element = "water" },
+		hint = "An Orb can hold a pool. Help it collect more than it can carry." },
+	---- weather magic: keep older discoveries first on ties ----
+	{ key = "rime_road", name = "Rime Road", on = set( "splash" ), natures = set( "wet" ),
+		needs = { solid = 0.5, cool = 0.5 }, consumes = { "solid", "cool" }, replaces = true, recharge = 90,
+		text = "ice steps over a gap",
+		about = function( s )
+			local a = RA.rime_road( w( s, "solid" ) )
+			return string.format( "Cold made solid: up to %d ice steps grow ahead for %d s. Aim up or down for stairs. "
+				.. "The leading edge freezes water and stops at walls", a.steps, a.life / 60 )
+		end,
+		recipe = { forms = { "Splash" }, signs = { "solidify", "cooling" }, element = "water" },
+		hint = "Cool a splash of water, then make it solid underfoot." },
+	{ key = "rain_stitch", name = "Rain Stitch", on = set( "cloud" ), natures = set( "wet" ),
+		needs = { bind = 0.5 }, consumes = { "bind" }, replaces = true, recharge = 90,
+		text = "a shower sewn to a creature",
+		about = function( s )
+			local a = RA.rain_stitch( s.element )
+			local extra = a.extra and ( " It also sheds " .. a.extra .. "." ) or a.glow and " The cloud glows." or ""
+			return string.format( "Entwining ties a %d s shower to the nearest creature within %d px of the cursor. "
+				.. "Rain puts out fire and keeps it wet for %d s after each pulse. A roof shelters it.%s",
+				a.frames / 60, a.reach, a.wet / 60, extra )
+		end,
+		recipe = { forms = { "Rain" }, signs = { "entwine" }, element = "water" },
+		hint = "Tie a cloud of rain to someone with a ribbon." },
+	{ key = "live_wire", name = "Live Wire", on = set( "field" ), natures = set( "electric" ),
+		needs = { link = 0.5 }, consumes = { "link" }, replaces = true, recharge = 105,
+		text = "stretch lightning from a fixed point",
+		about = function()
+			local a = RA.live_wire()
+			return string.format( "Link pins lightning to the cursor for %.1f s. Sweep the thread by moving. "
+				.. "It strikes within %d px, or %d px if wet. Walls interrupt it and it snaps beyond %d px",
+				a.frames / 60, a.width, a.wet_width, a.reach )
+		end,
+		recipe = { forms = { "Field" }, signs = { "link" }, element = "lightning" },
+		hint = "A field of lightning and a thread you can pull taut." },
+	{ key = "kettle", name = "Kettle", on = set( "field" ), natures = set( "hot" ),
+		needs = { gather = 0.5 }, consumes = { "gather" }, replaces = true, recharge = 105,
+		text = "steam lifts wet creatures",
+		about = function( s )
+			local a = RA.kettle( w( s, "gather" ) )
+			return string.format( "Heat collected in a %d px circle boils water for %d s. Each wet creature in sight "
+				.. "is scalded and tossed up once as it dries. Try rain first", a.r, a.frames / 60 )
+		end,
+		recipe = { forms = { "Field" }, signs = { "collection" }, element = "fire" },
+		hint = "Collect heat in a field. What happens when rain falls into it?" },
 }
 RESONANCE_BY_KEY = {}
+local by_carrier = {}
 for i, r in ipairs( RESONANCES ) do
 	r.order = i
 	RESONANCE_BY_KEY[r.key] = r
+	for carrier in pairs( r.on ) do
+		local list = by_carrier[carrier] or {}
+		list[#list + 1] = r
+		by_carrier[carrier] = list
+	end
 	r.uses = {}
 	for key in pairs( r.needs or {} ) do r.uses[key] = true end
 	for _, key in ipairs( r.any or {} ) do r.uses[key] = true end
@@ -422,8 +494,8 @@ function resonance_find( element, form, floats, behaviors )
 	if not carrier then return nil end
 	local natures = RESONANCE_NATURES[element] or {}
 	local best, best_score
-	for _, r in ipairs( RESONANCES ) do
-		local fits = r.on[carrier] and ( own or not r.own )
+	for _, r in ipairs( by_carrier[carrier] or {} ) do
+		local fits = own or not r.own
 		if fits and r.natures then
 			fits = false
 			for nature in pairs( r.natures ) do if natures[nature] then fits = true end end

@@ -7,6 +7,7 @@ entity file just makes an effect quietly not work: check_entities.py and the off
     problems = check_component(fields, "LightComponent", {"radius": 1, "r": 2})
 """
 import os
+from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
@@ -27,7 +28,7 @@ def known_components():
         _cache["fields"] = None
         return None
     fields, current = {}, None
-    for line in open(DOCS, encoding="utf-8", errors="replace"):
+    for line in Path(DOCS).read_text(encoding="utf-8", errors="replace").splitlines():
         if re.match(r"^[A-Z][A-Za-z0-9_]*Component\s*$", line):
             current = line.strip()
             fields.setdefault(current, set())

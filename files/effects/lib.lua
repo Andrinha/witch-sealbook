@@ -255,6 +255,22 @@ function effect_owner( p )
 	if id > 0 and EntityGetIsAlive( id ) then return id end
 end
 
+-- Recasts and resumed legacy effects share one removal hook.
+function effect_release_on_removal( e )
+	if not EntityGetFirstComponentIncludingDisabled( e, "LuaComponent", "witch_release" ) then
+		EntityAddComponent2( e, "LuaComponent", { _tags = "witch_release", script_source_file = EFFECTS .. "release.lua",
+			execute_on_removed = true, execute_every_n_frame = -1 } )
+	end
+end
+
+-- Pegasus may expire normally or disappear with its entity. A later
+-- change by another spell or mod takes precedence in both cases.
+function effect_restore_gravity( platforming, gravity )
+	if not platforming or not gravity then return end
+	local current = ComponentGetValue2( platforming, "pixel_gravity" )
+	if math.abs( current - gravity * 0.3 ) < 0.001 then ComponentSetValue2( platforming, "pixel_gravity", gravity ) end
+end
+
 -- Its time is up: the effect ends. True when it did.
 function effect_done( e, p, age )
 	if age >= p.frames then

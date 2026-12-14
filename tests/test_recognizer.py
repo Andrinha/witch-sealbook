@@ -48,6 +48,14 @@ class RecognizerTests(unittest.TestCase):
             "angles": self.lua.table_from([p[2] for p in points]), "n": len(points),
         })
 
+    def test_short_strokes_survive_smoothing(self):
+        points = self.lua.globals().recognizer_normalized_points
+        for line in ([(0, 0), (10, 0)], [(0, 0), (50, 0), (100, 0)], [(0, 0), (0, 100), (100, 100)]):
+            samples = points(self.drawing([line]))
+            self.assertIsNotNone(samples)
+            self.assertAlmostEqual(1, samples[len(samples)].x - samples[1].x)
+        self.assertIsNone(points(self.drawing([[(1, 1), (1, 1)]])))
+
     def test_distance_matches_reference(self):
         rng = random.Random(17)
         for n in range(1, 9):

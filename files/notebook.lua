@@ -2145,13 +2145,16 @@ end
 
 -- The bottom outer corner of a page under the mouse turns up (a dog-ear) and a click there turns the page: -1 - the
 -- left page's corner (back), 1 - the right page's (on), nil. The quire: the bottom of its leaf curls up (on), the top of
--- the leaves on its lid curls down (back). Not on the blank page: that one is drawn on.
+-- the leaves on its lid curls down (back). On drafts and blank pages the
+-- pen owns the drawable area. The thin outer margin still turns the page.
 local function corner_at( mx, my )
 	if turning() then return nil end
 	local size = view.size
 	local back, front = spread_faces( cur.spread )
-	local can_back = cur.spread > 1
-	local can_on = cur.spread < last_spread()
+	local can_back = cur.spread > 1 and ( wiki or not editable_page( back )
+		or not drawable( mx - view.back.x, my - view.back.y ) )
+	local can_on = cur.spread < last_spread() and ( wiki or not editable_page( front )
+		or not drawable( mx - view.front.x, my - view.front.y ) )
 	if cur.def.round then
 		local cx, half = view.front.x + size / 2, cur.look.curl / 2
 		if math.abs( mx - cx ) > half then return nil end

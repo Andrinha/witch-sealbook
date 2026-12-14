@@ -115,6 +115,23 @@ def bearing(g, degrees, radius=78):
 
 
 class Wheel(unittest.TestCase):
+    def test_idle_book_name_uses_unshadowed_ink_only_on_parchment(self):
+        lua, g = runtime()
+        lua.execute("""
+            local draw = GuiText
+            fonts = {}
+            function GuiText(gui, x, y, text, scale, font)
+                fonts[text] = font
+                draw(gui, x, y, text, scale)
+            end
+        """)
+        for item, name in ((11, "Spellbook"), (12, "Palm Quire"), (13, "Great Tome")):
+            g.held_item = item
+            hold(g)
+            self.assertEqual(g.BOOK_PAPER_FONT, g.fonts[name])
+            self.assertEqual("", g.fonts["No seals yet"])
+            release(g)
+
     def test_book_and_wheel_share_one_full_screen_fade_behind_everything(self):
         lua, g = stocked()
         lua.execute("""
@@ -260,6 +277,20 @@ class Wheel(unittest.TestCase):
         g.OnPausedChanged(True, False)
         self.assertIsNone(g.BookWheel.current)
         self.assertTrue(g.controls_enabled)
+
+    def test_wheel_names_resonances_and_warns_about_forbidden_magic(self):
+        _, g = stocked()
+        st = g.BookStore.load("book")
+        page = st.seals[1]
+        saved_name = page.name
+        page.spell = "element=fire;form=field;resonance=frenzy;forbidden=true;b=strong:2"
+        st.seals[2].spell = "element=water;form=rain;resonance=rain_stitch;b=bind:2"
+        hold(g)
+        point(g, 0, -70)
+        self.assertIn("Forbidden - Frenzy", g.texts.values())
+        point(g, 50, -50)
+        self.assertIn("Rain Stitch", g.texts.values())
+        self.assertEqual(saved_name, page.name)
 
     def test_release_uses_real_page_and_keeps_spread_and_ink(self):
         _, g = stocked()

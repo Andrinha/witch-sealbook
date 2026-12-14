@@ -523,6 +523,32 @@ class ReadingSpreadOverFrames(unittest.TestCase):
             else:
                 self.assertGreater(frames, 3, e["name"])
 
+    def test_idle_warmup_yields_early_during_gameplay_and_finishes(self):
+        lua, g = runtime()
+        lua.execute("""
+            clock_step = 0.00025
+            work_done = 0
+            function SealRead.template_sets()
+                for i = 1, 200 do
+                    work_done = i
+                    recognizer_pause(8)
+                end
+            end
+            function seal_canon_prepare() warm_done = true end
+            BookReading.prepare()
+        """)
+        g.BookReading.step(False)
+        self.assertIn(g.work_done, (4, 5))
+        first = g.work_done
+        g.BookReading.step(True)
+        self.assertGreater(g.work_done - first, 20)
+        for _ in range(60):
+            g.BookReading.step(False)
+        self.assertTrue(g.warm_done)
+        t = g.clock_t
+        g.BookReading.step(False)
+        self.assertEqual(t, g.clock_t)
+
     def test_frames_stay_short(self):
         # the slowest drawing from the game, read with the real clock: the book open, no frame takes long
         lua, G = runtime(slow=False, grimoire=True)

@@ -17,7 +17,8 @@ BookReading = {}
 local R = BookReading
 
 local SLICE_OPEN = 0.008  -- seconds of a frame the reading takes with the book open ...
-local SLICE_SHUT = 0.004  -- ... and with it shut: the game goes on around the witch
+local SLICE_SHUT = 0.003  -- keep an unfinished drawing progressing while the witch moves
+local SLICE_WARM = 0.001  -- speculative work alone should take little of a gameplay frame
 local CHECK_EVERY = 8     -- the clock is looked at every this many templates matched (one is some 20 microseconds) ...
 local MOST_WORK = 500     -- ... and a frame goes on after this many, whatever the clock says
 local DEBUG_HISTORY = 10  -- recent drawings kept for offline debugging (R.record)
@@ -275,7 +276,8 @@ function R.step( open )
 	if not job then return end
 	job.co = job.co or coroutine.create( job.run )
 	local now = clock()
-	slice_end, work, next_check = ( now or 0 ) + ( open and SLICE_OPEN or SLICE_SHUT ), 0, CHECK_EVERY
+	local budget = open and SLICE_OPEN or ( job == warm and SLICE_WARM or SLICE_SHUT )
+	slice_end, work, next_check = ( now or 0 ) + budget, 0, CHECK_EVERY
 	recognizer_pause = now and pause or nil
 	local ok, out = coroutine.resume( job.co, job )
 	recognizer_pause = nil

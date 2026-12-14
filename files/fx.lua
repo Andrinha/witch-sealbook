@@ -101,9 +101,11 @@ end
 
 -- Living flame: hot cores, orange edges and tongues that change shape every frame.
 -- Cold flames use the same shapes in blue; every particle here is cosmetic.
+local EMBER, FLAME = { 255, 75, 9 }, { 255, 247, 175 }
+local FROST, GLINT = { 65, 120, 255 }, { 210, 245, 255 }
 local function flame_color( hot, alpha, cold )
-	local a, b = { 255, 75, 9 }, { 255, 247, 175 }
-	if cold then a, b = { 65, 120, 255 }, { 210, 245, 255 } end
+	local a, b = EMBER, FLAME
+	if cold then a, b = FROST, GLINT end
 	return color_abgr_merge( math.floor( a[1] + ( b[1] - a[1] ) * hot ),
 		math.floor( a[2] + ( b[2] - a[2] ) * hot ), math.floor( a[3] + ( b[3] - a[3] ) * hot ), math.floor( 255 * alpha ) )
 end
@@ -116,15 +118,14 @@ function fx_flame_ball( x, y, r, age, cold, alpha )
 		local base_x = x + side * r * 0.85
 		local base_y = y + math.sqrt( math.max( 0, 1 - side * side ) ) * r * 0.35
 		local height = r * ( 1.25 + 0.45 * math.sin( phase ) ) * ( 1 - 0.25 * math.abs( side ) )
-		for j = 0, 7 do
+		-- A mote lives for at least three frames. Interleave the rows across
+		-- neighbouring tongues so even a fast-moving caster keeps a full outline.
+		for j = ( age + tongue ) % 3, 7, 3 do
 			local t = j / 7
-			local width = ( 1 - t ) * r * 0.22
 			local px = base_x + math.sin( phase + t * 3.5 ) * t * r * 0.22
 			local py = base_y - t * height
-			for dir = -1, 1, 2 do
-				fx_dot( px + dir * width, py, flame_color( 0.08, alpha * ( 1 - t * 0.7 ), cold ), 0, -8, 0.065 )
-			end
-			fx_dot( px, py, flame_color( 0.5 + 0.45 * ( 1 - t ), alpha * ( 1 - t * 0.5 ), cold ), 0, -6, 0.045 )
+			local heat = 0.08 + 0.87 * ( 1 - side * side ) * ( 1 - t )
+			fx_dot( px, py, flame_color( heat, alpha * ( 1 - t * 0.6 ), cold ), 0, -8, 0.06 )
 		end
 	end
 	for i = -3, 3 do

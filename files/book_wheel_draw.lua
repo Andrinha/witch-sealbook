@@ -265,6 +265,14 @@ local function prepare( slot )
 	slot.lines = slot.index and page.strokes or BookStore.entry_strokes( page )
 	slot.small = prints[page.sheet or page.key] or imprint( slot.lines, SMALL )
 	slot.spell = parse_spell_data( page.spell )
+	-- Long summaries used to clip off the discovery name and the warning.
+	-- Keep the page itself unchanged, including old and hand-drawn pages.
+	local resonance = not slot.spell.named and RESONANCE_BY_KEY[slot.spell.resonance]
+	slot.title = resonance and resonance_title( resonance, slot.spell.element ) or page.name
+	local entry = GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[slot.spell.named]
+	slot.forbidden = page.spell:find( "forbidden=true", 1, true ) or ( entry and sheet_entry_forbidden( entry ) )
+		or ( resonance and resonance.forbidden )
+	if slot.forbidden then slot.title = "Forbidden - " .. slot.title end
 	local element = spell_display_element( slot.spell )
 	slot.element = ( DICTIONARY_ELEMENTS[element] or {} ).name
 	if slot.spell.ink then
@@ -358,7 +366,11 @@ local function leaf( w, slot, alpha, k, time )
 		end
 		local bob = math.sin( time * 0.12 )
 		D.image( x + ( 6 + bob * 2 ) * k, y - ( 28 + bob ) * k, QUILL, 14, nil, alpha, 1.25 * k )
-		centered( x, y + 7 * k, w.st.def.name, BookPages.TITLE_COLOR, alpha, 66 * k, k )
+		-- The center is parchment. The HUD shadow fills the counters of
+		-- these small dark letters, especially at reduced UI scales.
+		local name = w.st.def.name
+		local width = D.text_dimensions( name, k, BOOK_PAPER_FONT )
+		D.text( x - width / 2, y + 7 * k, name, BookPages.TITLE_COLOR, 6, alpha, k, BOOK_PAPER_FONT )
 		D.image( x - 24 * k, y + 19 * k, BOOK_FLOURISH_IMAGE, 15, BookPages.GOLD_INK, alpha, 48 / 61 * k )
 	end
 end
@@ -469,7 +481,7 @@ local function caption( w, slot, alpha, k )
 	end
 	local title, color
 	if slot then
-		title, color = slot.page.name, slot.ink
+		title, color = slot.title, slot.forbidden and { 1, 0.52, 0.38 } or slot.ink
 		detail( w, slot, x, y + 1, alpha )
 	else
 		local active = w.st.seals[w.st.active] or w.active_page

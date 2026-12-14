@@ -15,7 +15,7 @@ some combinations resonate into magic of their own.
 ![Drawing and casting Flame Shot](docs/flame_shot.gif)
 
 - 127 seals from the manga and the wiki in the Grimoire, learned from seal sheets found in the world or by drawing them
-- 43 hidden resonances: an element, a form and signs that together make something none of them makes alone - a shot that
+- 48 hidden resonances: an element, a form and signs that together make something none of them makes alone - a shot that
   ricochets, a spinning drill, a grappling ribbon, a sentry orb, a fountain of lava, a meteor shower; once found, each is
   kept in the Grimoire's Discoveries, with a clue to the next
 - every element has a nature of its own: wind passes through enemies, earth bounces, cold freezes water, light flares,
@@ -31,6 +31,20 @@ some combinations resonate into magic of their own.
 
 **Install:** subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3813350195), or
 put this folder into `Noita/mods/witch_notebook` and enable it in the Mods menu.
+
+## Five new discoveries
+
+Use a pair of each sign listed here. The book keeps each discovery and its drawing once you find it.
+
+| Discovery | Draw | Try it |
+| --- | --- | --- |
+| Rime Road | Water splash + Solidification + Cooling | Aim up or down to grow a temporary staircase. Water freezes at the leading edge. |
+| Rain Stitch | Water rain + Entwining | Aim near a creature to tie a shower to it. A roof blocks the soaking pulse. |
+| Live Wire | Lightning field + Link | Pin the thread at the cursor and walk to sweep it across creatures. Wet targets draw arcs from four times farther away. |
+| Kettle | Fire field + Collection | Soak a creature first. The field turns nearby water to steam and launches each wet creature once. |
+| Cistern | Hanging or flying orb + Orb sign + Collection | Fill the orb in a pool or under a Fountain. A full orb bursts early and pushes nearby creatures away. |
+
+The seal wheel shows discovery names and flags forbidden magic. Undo history lasts until you quit the run.
 
 ## Switch seals without opening the book
 

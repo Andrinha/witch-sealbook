@@ -371,6 +371,14 @@ C.fountain = { twist = function( kit, e, b, spell )
 		y_vel_min = 10, y_vel_max = 50, lifetime_min = 4, lifetime_max = 8, is_emitting = true } )
 end }
 
+C.cistern = { twist = function( kit, e, b )
+	local a = RA.cistern( b.gather or 1, b.contain or 1 )
+	kit.reservoir( e, a.cells, a.rate )
+	kit.add_var( e, "witch_cistern_radius", a.r )
+	kit.add_script( e, "contain.lua", 2 )
+	tuned( e, "cistern" )
+end }
+
 C.tether = { twist = function( kit, e, b, spell )
 	tuned( e, "tether" )
 	kit.add_var( e, "witch_tether_r", RA.tether().r )
@@ -437,4 +445,38 @@ C.acid_rain = { cast = function( kit, ctx )
 	local p = comp( e, "ProjectileComponent" )
 	if p then ComponentSetValue2( p, "lifetime", RA.acid( ctx.spell.behaviors.strong ).frames ) end
 	return { DECK .. "cloud_acid.xml" }
+end }
+
+-- Weather seals share the same persistent effect runner. Keep their targeting
+-- here so Detection, Projection and the normal range limit still apply.
+C.rime_road = { cast = function( kit, ctx )
+	local a = RA.rime_road( ctx.spell.behaviors.solid or 1 )
+	local dx = ctx.aim_x < 0 and -6 or 6
+	local dy = math.abs( ctx.aim_y ) < 0.3 and 0 or ( ctx.aim_y < 0 and -2 or 2 )
+	return { effect_spawn( "weather", "road", ctx.x, ctx.y + 4, {
+		dx = dx, dy = dy, steps = a.steps, life = a.life, owner = ctx.shooter } ) }
+end }
+
+C.rain_stitch = { cast = function( kit, ctx )
+	local a = RA.rain_stitch( ctx.spell.element )
+	local x, y = kit.place( ctx, "target" )
+	local target = nearest_creature( x, y, a.reach, ctx.shooter )
+	a.owner, a.target, a.element = ctx.shooter, target or 0, ctx.spell.element
+	a.drops = math.max( 1, math.min( 5, math.floor( ctx.power * 2 + 0.5 ) ) )
+	return { effect_spawn( "weather", "rain", x, y - 28, a ) }
+end }
+
+C.live_wire = { cast = function( kit, ctx )
+	local a = RA.live_wire()
+	local x, y = kit.place( ctx, "target" )
+	local dx, dy = x - ctx.x, y - ctx.y
+	local k = math.min( 1, ( a.reach - 8 ) / math.max( 1, math.sqrt( dx * dx + dy * dy ) ) )
+	a.owner, a.power = ctx.shooter, ctx.power
+	return { effect_spawn( "weather", "wire", ctx.x + dx * k, ctx.y + dy * k, a ) }
+end }
+
+C.kettle = { cast = function( kit, ctx, effect, px, py )
+	local a = RA.kettle( ctx.spell.behaviors.gather or 1 )
+	a.owner, a.power = ctx.shooter, ctx.power
+	return { effect_spawn( "weather", "kettle", px, py, a ) }
 end }

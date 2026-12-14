@@ -714,12 +714,14 @@ M.pegasus = function( ctx )
 	for _, child in ipairs( EntityGetAllChildren( ctx.shooter ) or {} ) do
 		if EntityGetName( child ) == "witch_aura_pegasus" then
 			local p = effect_extend( child, frames )
+			effect_release_on_removal( child )
 			effect_renew_glow( child, p, ctx.glow )
 			if p.born then effect_sound( "gust", ctx.x, ctx.y ) end
 			return { child }
 		end
 	end
 	local e = spawn( "aura", "pegasus", ctx.x, ctx.y, mine( ctx, { frames = frames } ) )
+	effect_release_on_removal( e )
 	EntityAddChild( ctx.shooter, e )
 	return { e }
 end
@@ -804,7 +806,22 @@ M.disguise = function( ctx )
 	return { e }
 end
 M.scry = function( ctx )
-	return { spawn( "scry", "gaze", ctx.x, ctx.y, mine( ctx, { frames = 150, tx = ctx.x + ctx.aim_x * 320, ty = ctx.y + ctx.aim_y * 320 } ) ) }
+	-- There is only one camera. Retarget the current gaze so an older timer
+	-- cannot hand it back to the player in the middle of a second cast.
+	local tx, ty = ctx.x + ctx.aim_x * 320, ctx.y + ctx.aim_y * 320
+	for _, e in ipairs( EntityGetWithTag( "witch_looking_glass" ) or {} ) do
+		if EntityGetIsAlive( e ) then
+			effect_bind( e, "owner", ctx.shooter )
+			effect_set( e, "tx", tx )
+			effect_set( e, "ty", ty )
+			effect_set( e, "born", 0 )
+			effect_renew_glow( e, effect_params( e ), ctx.glow )
+			return { e }
+		end
+	end
+	local e = spawn( "scry", "gaze", ctx.x, ctx.y, mine( ctx, { frames = 150, tx = tx, ty = ty } ) )
+	EntityAddTag( e, "witch_looking_glass" )
+	return { e }
 end
 M.shadow = function( ctx ) return { spawn( "aura", "shadow", ctx.x, ctx.y, mine( ctx, { frames = secs( ctx, 20 ) } ) ) } end
 M.smoke_cloak = function( ctx ) return { spawn( "aura", "smoke_cloak", ctx.x, ctx.y, mine( ctx, { frames = secs( ctx, 25 ) } ) ) } end

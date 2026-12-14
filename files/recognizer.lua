@@ -50,9 +50,14 @@ local function flatten( strokes )
 				pts[#pts + 1] = { x = cx + r * math.cos( k * math.pi / 4 ), y = cy + r * math.sin( k * math.pi / 4 ), id = id }
 			end
 		else
+			-- A window covering the entire stroke at both ends would turn
+			-- a short straight line or corner into a single stationary point.
+			-- Below the reader's three-unit noise floor these are eraser
+			-- remnants. Keep the existing smoothing for those and compound signs.
+			local radius = #strokes == 1 and size >= 3 and n <= smooth + 1 and 0 or smooth
 			for i = 1, n do
 				local sx, sy, k = 0, 0, 0
-				for j = math.max( 1, i - smooth ), math.min( n, i + smooth ) do
+				for j = math.max( 1, i - radius ), math.min( n, i + radius ) do
 					sx, sy, k = sx + stroke[j].x, sy + stroke[j].y, k + 1
 				end
 				pts[#pts + 1] = { x = sx / k, y = sy / k, id = id }
@@ -70,37 +75,34 @@ local function path_length( pts )
 	return d
 end
 
-local function resample( pts, n )
-	local interval = path_length( pts ) / ( n - 1 )
-	local src = {}
-	for i, p in ipairs( pts ) do src[i] = { x = p.x, y = p.y, id = p.id } end
-	local out = { src[1] }
+-- Walk the remainder of each segment in place. Inserting a sample into
+-- the source used to shift the whole tail up to 47 times per match.
+local function resample( pts, n, length )
+	local interval = length / ( n - 1 )
+	local first = pts[1]
+	local out = { { x = first.x, y = first.y, id = first.id } }
 	local D = 0
-	local i = 2
-	while i <= #src do
-		local a, b = src[i - 1], src[i]
+	for i = 2, #pts do
+		local a, b = pts[i - 1], pts[i]
 		if a.id == b.id then
 			local d = distance( a, b )
-			if d > 0 and D + d >= interval then
+			while d > 0 and D + d >= interval do
 				local t = ( interval - D ) / d
-				local q = { x = a.x + t * ( b.x - a.x ), y = a.y + t * ( b.y - a.y ), id = b.id }
-				out[#out + 1] = q
-				table.insert( src, i, q ) -- q becomes the start of the next segment
-				D = 0
-			else
-				D = D + d
+				a = { x = a.x + t * ( b.x - a.x ), y = a.y + t * ( b.y - a.y ), id = b.id }
+				out[#out + 1] = a
+				if #out == n then return out end
+				D, d = 0, distance( a, b )
 			end
+			D = D + d
 		end
-		i = i + 1
 	end
-	local last = src[#src]
+	local last = pts[#pts]
 	while #out < n do out[#out + 1] = { x = last.x, y = last.y, id = last.id } end
-	while #out > n do table.remove( out ) end
 	return out
 end
 
-local function normalize( pts )
-	pts = resample( pts, NUM_POINTS )
+local function normalize( pts, length )
+	pts = resample( pts, NUM_POINTS, length or path_length( pts ) )
 	local minx, miny, maxx, maxy = math.huge, math.huge, -math.huge, -math.huge
 	for _, p in ipairs( pts ) do
 		minx = math.min( minx, p.x ); maxx = math.max( maxx, p.x )
@@ -122,8 +124,9 @@ end
 -- their signed turns without making a second, inconsistent preprocessing pipeline.
 function recognizer_normalized_points( strokes )
 	local pts = flatten( strokes )
-	if #pts < 2 or path_length( pts ) <= 0 then return nil end
-	return normalize( pts )
+	local length = path_length( pts )
+	if #pts < 2 or length <= 0 then return nil end
+	return normalize( pts, length )
 end
 
 -- $P+ adds the normalized turning angle to each point. Pen lifts are not corners: endpoints of each

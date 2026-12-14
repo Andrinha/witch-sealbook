@@ -541,6 +541,16 @@ class RingInPiecesTests(unittest.TestCase):
             self.assertTrue(self.closed(fixtures.lua_strokes(self.lua, strokes)), patches)
             self.assertEqual("fire:column", fixtures.run(self.lua, strokes)[0], patches)
 
+    def test_short_exterior_tick_cannot_awaken_an_open_empty_ring(self):
+        arc = [(90 + 60 * math.cos(a), 90 + 60 * math.sin(a))
+               for a in (.2 + (math.tau - .2) * i / 180 for i in range(181))]
+        lines = fixtures.lua_strokes(self.lua, [arc, [(5, 5), (9, 5)]])
+        self.assertFalse(self.closed(lines))
+        spell, error, partial = self.lua.eval("read_spell")(lines)
+        self.assertIsNone(spell)
+        self.assertEqual("The ring is not closed", error)
+        self.assertEqual(1, len(partial.trouble))
+
     def test_a_ring_left_open_stays_open_and_tells_where_its_gap_is(self):
         rng = random.Random(33)
         random.seed(33)

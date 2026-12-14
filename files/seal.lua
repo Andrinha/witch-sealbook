@@ -1803,14 +1803,23 @@ end
 -- Is the seal's ring closed? (the stroke that closes it awakens the seal) Only the outermost ring counts: a layer
 -- drawn closed inside a ring that still has its gap doesn't awaken the seal
 -- A ring with nothing in it yet wakes only when it is closed for sure: it is the shockwave
-function seal_ring_closed( strokes )
-	local ring, parts = find_ring( strokes )
-	if not ring then return false end
+local function closed_enough( strokes, ring, parts )
 	if ring.gap <= EMPTY_RING_GAP then return true end
 	for i, stroke in ipairs( strokes ) do
-		if not parts[i] and bbox( { stroke } ).size >= NOISE_SIZE then return true end
+		if not parts[i] then
+			local b = bbox( { stroke } )
+			-- A slip outside the ring will be discarded by the reader. It
+			-- must not turn a deliberately open circle into a shockwave.
+			if b.size >= NOISE_SIZE and ( ( b.cx - ring.x ) ^ 2 + ( b.cy - ring.y ) ^ 2 <= ring.r ^ 2
+				or stroke_length( stroke ) > 0.2 * ring.r ) then return true end
+		end
 	end
 	return false
+end
+
+function seal_ring_closed( strokes )
+	local ring, parts = find_ring( strokes )
+	return ring ~= nil and closed_enough( strokes, ring, parts )
 end
 
 local function inside_circle( stroke, c, share )
@@ -1937,6 +1946,11 @@ end
 
 local function parse_with( strokes, noise )
 	local ring, ring_parts, open, open_parts = find_ring( strokes )
+	if ring and not closed_enough( strokes, ring, ring_parts ) then
+		local partial = { trouble = {}, gap_at = ring.gap_at }
+		for i, line in ipairs( strokes ) do if ring_parts[i] then partial.trouble[#partial.trouble + 1] = line end end
+		return nil, "The ring is not closed", partial
+	end
 	if not ring then
 		if not ring_parts then return nil, "No ring - the seal does nothing" end
 		-- the open ring is what the book marks, and where its gap is ('gap_at': its angle)

@@ -104,6 +104,14 @@ class Recipes(unittest.TestCase):
         self.assertEqual("tether", tether["resonance"])
         self.assertTrue(tether["floats"])
 
+    def test_mixed_storm_keeps_electric_link_and_wet_rain(self):
+        for form, sign, key in [("Wave", "link", "chain_storm"), ("Field", "link", "live_wire"),
+                                ("Rain", "entwine", "rain_stitch")]:
+            spell = compiled(self.lua, tree(self.lua, ["water", "lightning"], FORMS[form] + [(sign, False)] * 2,
+                                            frame="rain" if form == "Rain" else None))
+            self.assertEqual("storm", spell["element"])
+            self.assertEqual(key, spell["resonance"])
+
     def test_the_most_particular_resonance_wins(self):
         lua = self.lua
         # a hot drill still bores a tunnel; a hot crushing shot that doesn't spin melts the rock
@@ -146,6 +154,18 @@ class Recipes(unittest.TestCase):
         lines = list(notes("element=fire;form=column;force=0.5;precision=1;stability=1;resonance=breath;b=thrust:2,gust:2").values())
         self.assertEqual("Breath of fire: a short cone of the element", lines[0]["text"])  # headed by it, not by the shot
         self.assertFalse(any("fire damage" in l["text"] for l in lines))
+
+    def test_new_discovery_drawings_read_back_as_their_own_recipes(self):
+        mod = load_mod()
+        mod.execute(read_mod_file("files/grimoire.lua"))
+        g = mod.globals()
+        for key in ("rime_road", "live_wire", "rain_stitch", "kettle", "cistern"):
+            with self.subTest(key=key):
+                entry = g.TestBook.resonance_entry(key)
+                result = g.read_spell(g.TestBook.strokes(entry))
+                spell = result[0] if isinstance(result, tuple) else result
+                self.assertIsNotNone(spell)
+                self.assertEqual(key, spell.resonance, spell.summary)
 
     def test_the_grimoire_keeps_what_was_found(self):
         """a resonance found is a page of the grimoire's Discoveries, drawn of its recipe; the footer counts them and gives a
@@ -230,6 +250,144 @@ class InTheWorld(unittest.TestCase):
 
     def no_errors(self):
         self.assertEqual([], list(self.lua.eval("W.errors").values()))
+
+    def test_cistern_has_one_store_and_bursts_only_when_full(self):
+        self.cast("cistern", tx=25, ty=2)
+        orb, = self.entities("orb_water")
+        g = self.lua.globals()
+        inv, = g.EntityGetComponent(orb, "MaterialInventoryComponent").values()
+        sucker, = g.EntityGetComponent(orb, "MaterialSuckerComponent").values()
+        self.assertTrue(g.ComponentGetValue2(inv, "on_death_spill"))
+        n = g.ComponentGetValue2(sucker, "barrel_size")
+        self.assertEqual(700, n)
+        self.assertEqual(5, g.ComponentGetValue2(sucker, "num_cells_sucked_per_frame"))
+        self.assertGreater(g.ComponentGetValue2(g.EntityGetFirstComponent(orb, "ProjectileComponent"), "lifetime"), n / 5)
+        for key in ("contain", "gather"):
+            self.assertEqual(1024, g.SIGN_AMOUNTS[key](6).cells)
+        g.ComponentSetValue2(inv, "count_per_material_type", self.lua.table_from({4: n - 1}))
+        g.simulate(3)
+        self.assertTrue(g.EntityGetIsAlive(orb))
+        g.ComponentSetValue2(inv, "count_per_material_type", self.lua.table_from({4: n - 1, 7: 1}))
+        g.simulate(3)
+        self.assertFalse(g.EntityGetIsAlive(orb))
+        self.assertGreater(g.EntityGetTransform(g.ENEMIES[3])[0], 40)
+        self.no_errors()
+
+    def test_legacy_orb_combines_both_liquid_signs_without_a_second_inventory(self):
+        self.first = self.lua.eval("W.next_id")
+        self.lua.execute("""
+            local s = parse_spell_data("element=water;form=levitation;precision=1;b=gather:2,contain:2")
+            cast_spell(PLAYER,s,0,2,1,0,20,2,W.frame,nil)
+        """)
+        orb, = self.entities("orb_water")
+        g = self.lua.globals()
+        self.assertEqual(1, len(g.EntityGetComponent(orb, "MaterialInventoryComponent")))
+        sucker, = g.EntityGetComponent(orb, "MaterialSuckerComponent").values()
+        self.assertEqual(900, g.ComponentGetValue2(sucker, "barrel_size"))
+        self.no_errors()
+
+    def test_rain_refreshes_brief_wet_effects_but_never_shortens_them(self):
+        self.cast("rain_stitch", tx=40, ty=6)
+        g = self.lua.globals()
+        self.lua.execute("""
+            old_wet = EntityAddComponent2(ENEMIES[3], "GameEffectComponent", {effect="WET", frames=2})
+            function GameGetGameEffect(id, name)
+                if id == ENEMIES[3] and name == "WET" then return old_wet end
+                return 0
+            end
+            simulate(1)
+        """)
+        self.assertEqual(180, g.ComponentGetValue2(g.old_wet, "frames"))
+        for left in (400, -1):
+            g.ComponentSetValue2(g.old_wet, "frames", left)
+            g.simulate(30)
+            self.assertEqual(left, g.ComponentGetValue2(g.old_wet, "frames"))
+        self.assertFalse(self.entities("effect_wet.xml"))
+        self.no_errors()
+
+    def test_road_freezes_water_stops_at_walls_and_crumbles(self):
+        road, = self.cast("rime_road")
+        self.lua.execute("""
+            local ray = RaytraceSurfaces
+            function RaytraceSurfaces(x,y,tx,ty)
+                if tx >= 27 then return true, 27, ty end
+                return ray(x,y,tx,ty)
+            end
+            simulate(1)
+        """)
+        self.assertIn("water", self.value(road, "MagicConvertMaterialComponent", "from_material_array"))
+        self.assertIn("ice_static", self.value(road, "MagicConvertMaterialComponent", "to_material_array"))
+        self.lua.execute("simulate(40)")
+        self.assertFalse(self.lua.globals().EntityGetIsAlive(road))
+        pieces = self.entities("ice_block.xml")
+        self.assertEqual([6, 12, 18], [self.lua.globals().EntityGetTransform(e)[0] for e in pieces])
+        self.lua.execute("simulate(370)")
+        self.assertFalse(self.entities("ice_block.xml"))
+        self.no_errors()
+
+    def test_rain_follows_target_respects_roofs_then_runs_out(self):
+        cloud, = self.cast("rain_stitch", tx=40, ty=6)
+        g = self.lua.globals()
+        self.lua.execute("""
+            open_sky = RaytraceSurfaces
+            RaytraceSurfaces = function() return true, 40, -8 end
+            simulate(5)
+        """)
+        self.assertFalse(self.entities("effect_wet.xml"))
+        self.lua.execute("RaytraceSurfaces = open_sky; EntitySetTransform(ENEMIES[3], 65, 6); simulate(30)")
+        self.assertEqual(65, g.EntityGetTransform(cloud)[0])
+        wet, = self.entities("effect_wet.xml")
+        self.assertEqual(g.ENEMIES[3], g.EntityGetParent(wet))
+        self.lua.execute("EntityKill(ENEMIES[3]); simulate(210)")
+        self.assertFalse(g.EntityGetIsAlive(cloud))
+        self.no_errors()
+
+    def test_rain_and_kettle_scald_only_once_even_when_wet_again(self):
+        self.lua.execute("""
+            W.damage = 0
+            function GameGetGameEffectCount(id, name)
+                if name == "WET" then
+                    for _, child in ipairs(EntityGetAllChildren(id) or {}) do
+                        if W.entities[child].file:find("effect_wet.xml",1,true) then return 1 end
+                    end
+                end
+                return 0
+            end
+            EntitySetTransform(ENEMIES[3], 22, 6)
+        """)
+        kettle, = self.cast("kettle")
+        g = self.lua.globals()
+        g.simulate(5)
+        self.assertIn("steam", self.value(kettle, "MagicConvertMaterialComponent", "to_material_array"))
+        self.assertEqual(0, g.W.damage)
+        self.cast("rain_stitch", tx=22, ty=6)
+        g.simulate(12)
+        self.assertGreater(g.W.damage, 0)
+        first = g.W.damage
+        self.assertLess(g.EntityGetTransform(g.ENEMIES[3])[1], 6)
+        g.simulate(185)
+        self.assertFalse(g.EntityGetIsAlive(kettle))
+        self.assertEqual(first, g.W.damage)
+        self.no_errors()
+
+    def test_wire_reaches_wet_targets_but_not_through_rock_and_snaps(self):
+        self.lua.execute("W.damage = 0")
+        wire, = self.cast("live_wire", tx=80, ty=-28)
+        g = self.lua.globals()
+        g.simulate(7)
+        self.assertEqual(0, g.W.damage)
+        self.lua.execute("""
+            function GameGetGameEffectCount(id, name) return name == "WET" and 1 or 0 end
+            open_path = RaytraceSurfaces
+            RaytraceSurfaces = function() return true, 8, -1 end
+            simulate(12)
+        """)
+        self.assertEqual(0, g.W.damage)
+        self.lua.execute("RaytraceSurfaces = open_path; simulate(15)")
+        self.assertGreater(g.W.damage, 0)
+        self.lua.execute("EntitySetTransform(PLAYER, -90, 6); simulate(5)")
+        self.assertFalse(g.EntityGetIsAlive(wire))
+        self.no_errors()
 
     def test_ricochet_bounces(self):
         self.cast("ricochet", "fire")

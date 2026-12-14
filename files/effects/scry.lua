@@ -4,18 +4,30 @@
 local MODES = {}
 
 MODES.gaze = function( e, p, age, x, y )
+	-- Old saves have untagged gazes. Adopt the first, or retire it quietly
+	-- if another cast has already taken the camera.
+	local legacy = not EntityHasTag( e, "witch_looking_glass" )
+	if legacy then
+		for _, other in ipairs( EntityGetWithTag( "witch_looking_glass" ) or {} ) do
+			if EntityGetIsAlive( other ) then EntityKill( e ); return end
+		end
+		EntityAddTag( e, "witch_looking_glass" )
+	end
 	local owner = effect_owner( p )
 	local frames = p.frames or 150
 	if not owner or age >= frames then
-		GameSetCameraFree( false )
+		if legacy then GameSetCameraFree( false ) end
 		EntityKill( e )
 		return
 	end
 	local ox, oy = EntityGetTransform( owner )
-	if age == 0 then
-		effect_sound( "magic", ox, oy ) -- a soft cue at the caster as the gaze leaves
+	if age == 0 or legacy then
+		if age == 0 then effect_sound( "magic", ox, oy ) end
+		effect_release_on_removal( e )
 		GameSetCameraFree( true )
-		EntityAddComponent2( e, "FogOfWarRemoverComponent", { radius = 180 } )
+		if not EntityGetFirstComponentIncludingDisabled( e, "FogOfWarRemoverComponent" ) then
+			EntityAddComponent2( e, "FogOfWarRemoverComponent", { radius = 180 } )
+		end
 		EntitySetTransform( e, p.tx, p.ty )
 	end
 	-- out, a look, and back

@@ -156,11 +156,7 @@ MODES.pegasus = function( e, p, age )
 	if not owner then return end
 	local platforming = EntityGetFirstComponentIncludingDisabled( owner, "CharacterPlatformingComponent" )
 	if age >= p.frames then
-		if platforming and p.gravity then
-			-- Leave a later change by another effect alone.
-			local current = ComponentGetValue2( platforming, "pixel_gravity" )
-			if math.abs( current - p.gravity * 0.3 ) < 0.001 then ComponentSetValue2( platforming, "pixel_gravity", p.gravity ) end
-		end
+		effect_restore_gravity( platforming, p.gravity ) -- also handles older saves without release.lua
 		EntityKill( e )
 		return
 	end

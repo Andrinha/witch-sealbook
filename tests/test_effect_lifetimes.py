@@ -17,6 +17,17 @@ class EffectLifetimes(unittest.TestCase):
     def gravity(self):
         return self.g.ComponentGetValue2(self.platform, "pixel_gravity")
 
+    def test_phantasmal_fire_has_a_bounded_visible_core_and_flickering_tips(self):
+        dots = []
+        self.g.fx_dot = lambda x, y, color, *args: dots.append((x, y, color))
+        for age in range(60):
+            dots.clear()
+            self.g.fx_flame_ball(0, 0, 6, age, True, .9)
+            self.assertLessEqual(len(dots), 32)
+            self.assertTrue(any(y < -5 for _, y, _ in dots))
+            self.assertTrue(any(abs(x) < 1 and -2 < y < 0 for x, y, _ in dots))
+            self.assertGreater(len({c for _, _, c in dots}), 4)
+
     def test_sylph_wind_circles_the_boots_above_ground_and_trails_in_flight(self):
         g = self.g
         cd = g.EntityGetFirstComponent(g.PLAYER, "CharacterDataComponent")
@@ -92,6 +103,58 @@ class EffectLifetimes(unittest.TestCase):
                 self.assertNotIn("witch_reduction", g.ComponentGetTags(normal) or "")
                 self.assertNotIn("witch_reduction", g.ComponentGetTags(scaled) or "")
                 self.assertFalse(g.EntityGetComponent(id, "VariableStorageComponent", "witch_reduction_base"))
+
+    def test_looking_glass_recast_keeps_camera_until_latest_expiry(self):
+        g = self.g
+        self.lua.execute("""
+            function GameSetCameraFree(free) camera_free = free end
+            function GameSetCameraPos(x, y) camera_x, camera_y = x,y end
+        """)
+        gaze = cast_page(self.lua, "looking_glass")
+        g.simulate(45)
+        self.assertTrue(g.camera_free)
+        self.assertEqual(320, g.camera_x)
+        second = self.lua.execute("""
+            return MANIFESTS.scry({shooter=PLAYER, x=0, y=-40, aim_x=-1, aim_y=0, power=1,
+                                   spell={behaviors={}}})[1]
+        """)
+        self.assertEqual(gaze, second)
+        g.simulate(110)
+        self.assertTrue(g.camera_free)
+        self.assertEqual(-320, g.camera_x)
+        self.assertEqual(1, len(g.EntityGetComponent(gaze, "FogOfWarRemoverComponent")))
+        g.simulate(41)
+        self.assertFalse(g.camera_free)
+        self.assertFalse(g.EntityGetIsAlive(gaze))
+
+    def test_old_gaze_yields_to_a_new_cast_and_legacy_flight_gets_cleanup(self):
+        g = self.g
+        self.lua.execute("function GameSetCameraFree(free) camera_free = free end")
+        old = g.effect_spawn("scry", "gaze", 0, 0, self.lua.table(owner=g.PLAYER, frames=3, tx=20, ty=10))
+        gaze = cast_page(self.lua, "looking_glass")
+        flight = cast_page(self.lua, "pegasus_carriage")
+        g.EntityRemoveComponent(flight, g.EntityGetFirstComponent(flight, "LuaComponent", "witch_release"))
+        g.simulate(5)
+        self.assertFalse(g.EntityGetIsAlive(old))
+        self.assertTrue(g.camera_free)
+        self.assertEqual(flight, cast_page(self.lua, "pegasus_carriage"))
+        g.EntityKill(flight)
+        g.EntityKill(gaze)
+        self.assertEqual(350, self.gravity())
+        self.assertFalse(g.camera_free)
+
+    def test_dispelling_gaze_or_flight_releases_camera_and_gravity(self):
+        g = self.g
+        self.lua.execute("function GameSetCameraFree(free) camera_free = free end")
+        gaze = cast_page(self.lua, "looking_glass")
+        flight = cast_page(self.lua, "pegasus_carriage")
+        g.simulate(2)
+        self.assertTrue(g.camera_free)
+        self.assertEqual(105, self.gravity())
+        g.EntityKill(gaze)
+        g.EntityKill(flight)
+        self.assertFalse(g.camera_free)
+        self.assertEqual(350, self.gravity())
 
     def test_pegasus_recast_renews_flight_without_compounding_gravity(self):
         flight = cast_page(self.lua, "pegasus_carriage")

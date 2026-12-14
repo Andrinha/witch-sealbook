@@ -112,6 +112,33 @@ class Undo(unittest.TestCase):
         g.notebook_update()
         self.assertEqual(before, g.globals["witch_notebook.seal_1_strokes"])
 
+    def test_drawing_inside_a_blank_corner_wins_over_the_page_curl(self):
+        for key in ("book", "quire"):
+            with self.subTest(key=key):
+                lua, g = book()
+                if key == "quire":
+                    lua.execute(R.CARRY_ALL)
+                    g.book_set_owned("quire")
+                    R.press_button(g, 900101)
+                    for _ in range(60):
+                        g.notebook_update()
+                view, side = g.notebook_view()
+                self.assertEqual(key, view["def"].key)
+                st = g.BookStore.load(key)
+                start = st.spread
+                pos = view[side]
+                g.mouse[1] = pos.x + (view.size / 2 if key == "quire" else 9)
+                g.mouse[2] = pos.y + view.size - 9
+                g.left_down = g.left_just_down = True
+                g.notebook_update()
+                self.assertEqual(start, st.spread)
+                g.left_just_down = False
+                g.mouse[2] -= 40
+                g.notebook_update()
+                g.left_down = False
+                g.notebook_update()
+                self.assertEqual(1, len(st.seals[1].strokes))
+
     def test_dragging_onto_a_tab_or_calibration_button_keeps_the_page_open(self):
         _, g = book()
         st = g.BookStore.load("book")

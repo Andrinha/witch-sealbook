@@ -304,6 +304,12 @@ end
 -- 'cheap' - on sale at half price, as the shop marks it. Uses the current random seed.
 -- The shop's cards fall onto the shelf and lie with their middle 12 over it and the price 28 over it; the sheet hovers
 -- as high, the flask falls onto the shelf like them (its middle 4 over it).
+-- Price both flasks by the same tier. Depth alone used to make plain ink
+-- dearer than an upgrade in the deeper Holy Mountains.
+function sheet_ink_price( ink, tier )
+	return ink == "ink" and ( 100 + 30 * ( tier - 1 ) ) or ( 120 + 40 * tier )
+end
+
 local SHOP_FLASKS = { "azure", "oil", "swift", "gold" }
 function sheet_shop_item( x, y, cheap, shelf )
 	shelf = shelf or ( y + 11 )
@@ -317,7 +323,7 @@ function sheet_shop_item( x, y, cheap, shelf )
 		e = shop_stand( ink_flask_entity( ink ), x, middle, ink_shop_image( ink ), INK_SHOP_W, INK_SHOP_H, "Flask of " .. def.name,
 			def.text )
 		shop_stand_set( e, "witch_shop_ink", ink )
-		price = ink == "ink" and ( 100 + 20 * math.max( 0, math.floor( y / 512 ) ) ) or ( 120 + 40 * tier )
+		price = sheet_ink_price( ink, tier )
 	else
 		local row = sheet_pick( tier, false )
 		if not row then return nil end
