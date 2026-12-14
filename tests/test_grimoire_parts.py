@@ -1,11 +1,23 @@
 """The parts of the wiki's seals (files/grimoire_parts.lua, made by tools/make_grimoire_parts.py): every one names a
 symbol of the dictionary and strokes its page has; a seal made of the dictionary's symbols names only those; and on a
 grimoire page the part under the mouse is named (notebook.lua draw_parts)."""
-import os
 import unittest
+from collections import Counter
 
 import run_tests as R
-from harness import MOD, load_mod, load_reader
+from harness import load_mod, load_reader, read_mod_file
+import grimoire as recipes
+
+
+def template_names(symbols):
+    for symbol in symbols or ():
+        kind = symbol[0]
+        if kind in ("sigil", "sign", "frame"):
+            yield kind + ":" + symbol[1]
+        elif kind == "glaive":
+            yield "glaive:glaive"
+        elif kind in ("sub", "link"):
+            yield from template_names(symbol[-1])
 
 
 class GrimoireParts(unittest.TestCase):
@@ -17,7 +29,8 @@ class GrimoireParts(unittest.TestCase):
     def test_every_part_is_a_symbol_on_its_page(self):
         lua = self.lua
         by_key = lua.eval("GRIMOIRE_BY_KEY")
-        sigils, signs = lua.eval("DICTIONARY_SIGILS"), lua.eval("DICTIONARY_SIGNS")
+        dictionaries = {k: lua.eval("DICTIONARY_" + k.upper() + "S") for k in ("sigil", "sign", "frame")}
+        dictionaries["glaive"] = {"glaive": lua.eval("TEMPLATES_GLAIVE")}
         count = lua.eval("function( e ) return #grimoire_strokes( e ) end")
         wrong, parts = [], 0
         for key, text in lua.eval("GRIMOIRE_PARTS").items():
@@ -25,16 +38,16 @@ class GrimoireParts(unittest.TestCase):
             if entry is None:
                 wrong.append(f"{key}: no such seal")
                 continue
-            known = set()
+            known = set(template_names(recipes.BY_KEY[key].symbols))
             for signature in (entry["symbols"] or "", entry["recipe"] or ""):
                 known |= {p.split("=")[0] for p in signature.split(",") if "=" in p}
             n = count(entry)
             for item in text.split(";"):
                 kind, name, inverted, ids = item.split(":")
                 parts += 1
-                if kind not in ("sigil", "sign", "mark"):
+                if kind not in dictionaries and kind != "mark":
                     wrong.append(f"{key}: a part of kind {kind}")
-                elif kind != "mark" and (sigils if kind == "sigil" else signs)[name] is None:
+                elif kind != "mark" and name not in dictionaries[kind]:
                     wrong.append(f"{key}: {kind} {name} isn't in the dictionary")
                 if known and kind != "mark" and f"{kind}:{name}" not in known:
                     wrong.append(f"{key}: {kind} {name} isn't in its recipe")
@@ -43,6 +56,26 @@ class GrimoireParts(unittest.TestCase):
         self.assertGreater(parts, 1500)
         self.assertEqual([], wrong[:10], len(wrong))
 
+    def test_exact_recipes_keep_repeated_symbols_frames_and_inner_seals(self):
+        parts = self.lua.eval("GRIMOIRE_PARTS")
+        for spell in recipes.SPELLS:
+            if not spell.symbols or any(s[0] == "raw" for s in spell.symbols):
+                continue
+            text = parts[spell.key] or ""
+            actual, used = Counter(), set()
+            for item in filter(None, text.split(";")):
+                kind, key, inverted, ids = item.split(":")
+                actual[kind + ":" + key] += 1
+                strokes = set(map(int, ids.split(",")))
+                self.assertFalse(used & strokes, spell.key)
+                used.update(strokes)
+            self.assertEqual(Counter(template_names(spell.symbols)), actual, spell.key)
+        self.assertIn("sign:sights:0:10,11,12", parts.water_bolt_27)
+        self.assertIn("sign:stability:0:10,11", parts.earth_lift)
+        self.assertIn("sigil:crystal:0:8,9,10,11,12,13", parts.frozen_path)
+        self.assertIn("sigil:water:0:20,21,22,23", parts.raincleaver)
+        self.assertEqual(4, parts.snow_walking.count("sign:levitation:1:"))
+        self.assertEqual(2, parts.sourcewater.count("sign:gathering:0:"))
 
     def test_every_glyph_of_a_traced_seal_has_a_part(self):
         # Snowfending, traced from the wiki: its fire, two Stillness and four Crosshairs named, its waves and curls its
@@ -71,7 +104,7 @@ class GrimoireParts(unittest.TestCase):
 class GrimoirePageUnderTheMouse(unittest.TestCase):
     def test_the_part_under_the_mouse_is_named(self):
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL + "said = {} local t = GuiText function GuiText( g, x, y, text, ... ) said[#said + 1] = text end")
         G = lua.globals()
         G.settings["witch_notebook.full_grimoire"] = True
@@ -97,7 +130,7 @@ class GrimoirePageUnderTheMouse(unittest.TestCase):
         # grimoire page does (seal.lua seal_parts) - its fire and Crosshairs, and its own waves and curls (a copy is a
         # drawing of its own: a part read on the edge of sure may be named on one and not the other)
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL + "said = {} local t = GuiText function GuiText( g, x, y, text, ... ) said[#said + 1] = text end")
         G = lua.globals()
         R.open_book(G)

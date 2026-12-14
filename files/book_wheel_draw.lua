@@ -265,15 +265,13 @@ local function prepare( slot )
 	slot.lines = slot.index and page.strokes or BookStore.entry_strokes( page )
 	slot.small = prints[page.sheet or page.key] or imprint( slot.lines, SMALL )
 	slot.spell = parse_spell_data( page.spell )
-	local element = page.color ~= "" and page.color or page.spell:match( "element=([%w_]+)" ) or "light"
+	local element = spell_display_element( slot.spell )
 	slot.element = ( DICTIONARY_ELEMENTS[element] or {} ).name
 	if slot.spell.ink then
-		local shares, most = ink_mix( slot.spell.ink ), 0
+		local shares = ink_mix( slot.spell.ink )
 		slot.dye = ink_mix_text( shares )
-		for _, ink in ipairs( INKS ) do
-			local share = shares[ink.key] or 0
-			if share > most and drops[ink.key] then slot.drop, most = drops[ink.key], share end
-		end
+		local best = ink_main_dye( shares )
+		if best then slot.drop = drops[best.key] end
 	end
 	local c = sigil_icon_color( element )
 	slot.paper = paper_of( c )
@@ -299,7 +297,7 @@ function W.layout( w, gui )
 end
 
 local GOLD, CREAM, MUTED = { 1, 0.79, 0.36 }, { 1, 0.93, 0.74 }, { 0.89, 0.82, 0.71 }
-local SHADOW = { 0.035, 0.02, 0.075 }
+local SHADOW = D.BACKDROP_COLOR
 local LIT = { 1.35, 1.45, 1.32 }
 local function centered( x, y, text, color, alpha, width, scale )
 	scale = scale or 1
@@ -507,18 +505,19 @@ function W.frame( w, gui, closing )
 	D.begin( gui )
 	D.set_scale( w.scale )
 	local fade = ( closing or 0 ) / 7
-	local time, open = w.age + ( closing or 0 ), ease( w.age / 10 )
+	local time = w.age + ( closing or 0 )
 	-- A fast flick may be over before the wheel opens. Leave just the chosen name long enough to read.
 	if w.chosen then
 		if not w.chosen.small then prepare( w.chosen ) end
 		caption( w, w.chosen, math.min( 1, ( 26 - closing ) / 12 ), 1 )
 	end
 	if fade >= 1 then return end
-	local alpha = ( 0.4 + open * 0.6 ) * ( 1 - fade )
+	local alpha, open = D.open_fade( w.age )
+	alpha = alpha * ( 1 - fade )
 	local k = ( 0.78 + 0.22 * open ) * ( 1 - fade * 0.18 )
 	local x, y = w.x, w.y
 	if w.count > 0 then
-		D.rect( 0, 0, w.sw / w.scale, w.sh / w.scale, SHADOW, 30, 0.53 * alpha )
+		D.backdrop( w.sw / w.scale, w.sh / w.scale, alpha )
 		stamp( x, y + 3, FACE, 237, 27, SHADOW, alpha, k * 1.03 )
 		stamp( x, y, FACE, 237, 26, nil, alpha, k )
 		trail( w, alpha, k )

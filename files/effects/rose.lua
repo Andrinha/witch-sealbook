@@ -145,8 +145,6 @@ MODES.grow = function( e, p, age, x, y )
 				local n = math.sqrt( lx * lx + ly * ly )
 				set( e, p, "ax", nx ); set( e, p, "ay", ny )
 				set( e, p, "lx", lx / n ); set( e, p, "ly", ly / n )
-				-- its tip, where drops will fall from: just under the end of the leaf
-				set( e, p, "tip" .. leaves .. "x", nx + lx / n * 11 ); set( e, p, "tip" .. leaves .. "y", ny + ly / n * 11 + 2 )
 				set( e, p, "leaves", leaves + 1 ); set( e, p, "i", 1 ); set( e, p, "phase", LEAF )
 			end
 		else
@@ -155,14 +153,22 @@ MODES.grow = function( e, p, age, x, y )
 			local hit, wx, wy = RaytraceSurfaces( x, y, x + p.hx * room, y + p.hy * room )
 			if hit then lift = math.max( 0, math.sqrt( ( wx - x ) ^ 2 + ( wy - y ) ^ 2 ) - HEAD_RADIUS ) end
 			set( e, p, "ax", x + p.hx * lift ); set( e, p, "ay", y + p.hy * lift )
-			set( e, p, "i", 1 ); set( e, p, "phase", HEAD )
+			-- Continue the stem into the bud. The heart used to float above the stem until
+			-- the larger petals reached it. Positive indices still address the same petals in saved roses.
+			set( e, p, "i", 1 - math.ceil( lift / STEP ) ); set( e, p, "phase", HEAD )
 		end
 	elseif phase == LEAF then
 		local q = LEAF_PATH[p.i]
 		if q then
 			local px, py = p.ax + p.lx * q[1] - p.ly * q[2], p.ay + p.ly * q[1] + p.lx * q[2]
 			-- a leaf never grows into terrain: it is cut short there
-			draw( e, px, py, 0.7, not RaytraceSurfaces( p.ax, p.ay, px, py ) )
+			local clear = not RaytraceSurfaces( p.ax, p.ay, px, py )
+			draw( e, px, py, 0.7, clear )
+			-- A wall can cut a leaf short. Only drip from a tip the pen actually drew.
+			if clear and p.i == math.ceil( #LEAF_PATH / 2 ) then
+				local tip = "tip" .. ( p.leaves - 1 )
+				set( e, p, tip .. "x", px ); set( e, p, tip .. "y", py + 2 )
+			end
 			set( e, p, "i", p.i + 1 )
 		else
 			-- back on the stem, without drawing on the way
@@ -170,6 +176,12 @@ MODES.grow = function( e, p, age, x, y )
 			set( e, p, "phase", STEM )
 		end
 	elseif phase == HEAD then
+		if p.i <= 0 then
+			local px, py = p.ax + p.hx * p.i * STEP, p.ay + p.hy * p.i * STEP
+			draw( e, px, py, 0.5, not RaytraceSurfaces( x, y, px, py ) )
+			set( e, p, "i", p.i + 1 )
+			return
+		end
 		local q = HEAD_PATH[p.i]
 		if q then
 			local px, py = p.ax + q[1], p.ay + q[2]

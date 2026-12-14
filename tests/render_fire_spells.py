@@ -1,9 +1,8 @@
 """Approximate previews of the real Lua particle calls for the fire spell audit.
 
 python tests/render_fire_spells.py -> tests/output/fire_spells.png and individual GIFs.
-These are offline cosmetic particle previews, not game screenshots.
-Flame Shot and held Spiraling Flame get labelled placeholders.
-render_flame_shot.py previews the actual Flame Shot fluid density separately.
+Uses the Lua gas sprites and particle trajectories, including a finite scripted
+Spiraling Flame cast. Native material cells and lighting require Noita.
 """
 from pathlib import Path
 
@@ -18,20 +17,11 @@ FONT = ImageFont.truetype("C:/Windows/Fonts/segoeui.ttf", 16)
 SPELLS = [("pyreball", "Pyreball (2D fluid)", 40), ("flame_shot", "Flame Shot", 25),
           ("flame_burst", "Flame Burst", 51), ("ring_of_fire", "Ring of Fire", 19),
           ("phantasmal_fireball", "Phantasmal Fireball", 30), ("spiraling_flame", "Spiraling Flame", 25),
-          ("forbidden_flames", "Forbidden Flames (2D fluid)", 40)]
+          ("forbidden_flames", "Forbidden Flames (2D fluid)", 40),
+          ("snugstone", "Snugstone", 55), ("snowfending", "Snowfending", 48)]
 
 
 def render(key, title, snapshot_frame, field_source=None, draw_source=None, sky=(17, 20, 29), bloom=True):
-    if key in ("spiraling_flame", "flame_shot"):
-        preview = Image.new("RGB", (720, 440), (17, 20, 29))
-        draw = ImageDraw.Draw(preview)
-        draw.text((16, 12), title, fill=(235, 215, 180), font=FONT)
-        text = "Lua fluid + native Noita fire" if key == "flame_shot" else "Native Noita fire simulation"
-        draw.text((90, 175), text, fill=(235, 215, 180), font=FONT)
-        draw.text((90, 205), "Check the flame in game.", fill=(160, 165, 180), font=FONT)
-        draw.text((16, 415), "Offline renderer does not simulate material cells", fill=(125, 127, 140), font=FONT)
-        preview.save(OUT / (key + ".gif"))
-        return preview
     lua = world_runtime()
     if field_source is not None:
         lua.execute('dofile_once("mods/witch_notebook/files/effects/flame_fields.lua")')
@@ -64,14 +54,16 @@ def render(key, title, snapshot_frame, field_source=None, draw_source=None, sky=
         tick[0] = frame
         sprites.clear()
         lua.execute("simulate(1)")
-        # Leave room for large, advected rings instead of cropping their curls.
-        width, height = (480, 280) if key in ("flame_burst", "ring_of_fire") else (360, 220)
+        # Leave room for large rings without stretching circles in the 720 by 440 panels.
+        width, height = (468, 286) if key in ("flame_burst", "ring_of_fire") else (360, 220)
         offset_y = height // 2 + 40
         bg = Image.new("RGB", (width, height), sky)
         d = ImageDraw.Draw(bg)
         d.line((0, height - 15, width, height - 15), fill=(43, 39, 44))
         offset_x = 50 if key == "flame_burst" else 160 if key == "ring_of_fire" else 80
-        bg.paste(book, (offset_x - 12, height // 2 - book.height // 2), book)
+        # Auras follow the caster at y=-20. The other spells launch from y=-40.
+        book_y = offset_y - (20 if key in ("phantasmal_fireball", "snugstone") else 40)
+        bg.paste(book, (offset_x - 12, book_y - book.height // 2), book)
         light, glow = Image.new("RGB", bg.size), Image.new("RGB", bg.size)
         ld, gd = ImageDraw.Draw(light), ImageDraw.Draw(glow)
         keep = []
@@ -96,7 +88,9 @@ def render(key, title, snapshot_frame, field_source=None, draw_source=None, sky=
         bg = bg.resize((720, 440), Image.Resampling.NEAREST)
         d = ImageDraw.Draw(bg)
         d.text((16, 12), title, fill=(235, 215, 180), font=FONT)
-        d.text((16, 415), "Offline preview; " + ("glow approximated" if bloom else "no added bloom"), fill=(125, 127, 140), font=FONT)
+        preview = "Scripted cast" if key == "spiraling_flame" else "Offline preview"
+        detail = "glow approximated" if bloom else "no added bloom"
+        d.text((16, 415), f"{preview}, {detail}, native material cells omitted", fill=(125, 127, 140), font=FONT)
         if frame == snapshot_frame:
             snapshot = bg.copy()
         frames.append(bg)
@@ -107,9 +101,9 @@ def render(key, title, snapshot_frame, field_source=None, draw_source=None, sky=
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    sheet = Image.new("RGB", (1440, 440 * ((len(SPELLS)+1)//2)), (17, 20, 29))
+    sheet = Image.new("RGB", (2160, 440 * ((len(SPELLS)+2)//3)), (17, 20, 29))
     for i, (key, title, snapshot_frame) in enumerate(SPELLS):
         snapshot = render(key, title, snapshot_frame)
-        sheet.paste(snapshot, ((i % 2) * 720, (i // 2) * 440))
+        sheet.paste(snapshot, ((i % 3) * 720, (i // 3) * 440))
     sheet.save(OUT / "fire_spells.png")
     print(OUT / "fire_spells.png")

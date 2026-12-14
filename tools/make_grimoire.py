@@ -12,7 +12,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import grimoire as G  # noqa: E402
-import trace as T  # noqa: E402
 
 MOD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(MOD, "files", "grimoire.lua")
@@ -91,12 +90,15 @@ def circle(cx, cy, r, gap=0.0, start=None, hand=None):
     return pts
 
 
-def render_symbols(lua, symbols, cx, cy, R, hand=None):
+def render_symbols(lua, symbols, cx, cy, R, hand=None, *, out=None, parts=None):
+    """Append to one stroke list, so nested seals share the page's one-based hover indices."""
     t = templates(lua)
-    out = []
+    if out is None:
+        out = []
     jitter = (lambda: hand.uniform(-0.025, 0.025)) if hand else (lambda: 0.0)
     for s in symbols:
         kind = s[0]
+        start = len(out)
         if kind in ("sigil", "sign", "frame"):
             _, key, x, y, size, rot = s
             shape = t[(kind, key)]
@@ -124,23 +126,23 @@ def render_symbols(lua, symbols, cx, cy, R, hand=None):
             _, x, y, r, inner = s
             scx, scy, sr = cx + x * R, cy + y * R, r * R
             out.append(circle(scx, scy, sr, hand=hand))
-            out += render_symbols(lua, inner, scx, scy, sr, hand)
+            render_symbols(lua, inner, scx, scy, sr, hand, out=out, parts=parts)
             if kind == "link":
                 # a line from the ring to the small seal
                 d = math.dist((cx, cy), (scx, scy))
                 ux, uy = (scx - cx) / d, (scy - cy) / d
                 out.append(dense([(cx + ux * R, cy + uy * R), (scx - ux * sr, scy - uy * sr)]))
+        if parts is not None and kind in ("sigil", "sign", "frame", "glaive"):
+            parts.append((s, range(start + 1, len(out) + 1)))
     return out
 
 
-def render_recipe(lua, spell, hand=None):
+def render_recipe(lua, spell, hand=None, *, parts=None):
     symbols = spell.symbols
     has_link = any(s[0] == "link" for s in symbols)
     cx, cy, R = (CENTER, CENTER, RADIUS) if not has_link else (62.0, CENTER, 50.0)
-    rng = hand
-    strokes = [circle(cx, cy, R, hand=rng)]
-    strokes += render_symbols(lua, symbols, cx, cy, R, rng)
-    return strokes
+    strokes = [circle(cx, cy, R, hand=hand)]
+    return render_symbols(lua, symbols, cx, cy, R, hand, out=strokes, parts=parts)
 
 
 def find_ring(strokes, size):
@@ -169,6 +171,8 @@ def find_ring(strokes, size):
 
 
 def render_traced(spell):
+    import trace as T  # Only traced pages need Pillow and numpy.
+
     path = os.path.join(G.WIKI, "images", spell.image)
     strokes, w, h, scale = T.trace(path, spell.crop, max_size=spell.trace_size or 1000)
     if spell.ring:
@@ -414,7 +418,8 @@ def write_lua(entries, path=None):
         "\treturn strokes",
         "end",
     ]
-    open(path, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def page_strokes(lua, spell, rng=None):
@@ -454,7 +459,8 @@ def build(only=None, verbose=True, keep_spells=False):
     # first without the spells, so the canonical matcher can see every page; then compile each page
     write_lua(entries)
     lua = lua_runtime()
-    lua.execute(open(OUT, encoding="utf-8").read())
+    with open(OUT, encoding="utf-8") as source:
+        lua.execute(source.read())
     report = []
     for e in entries:
         if e["key"] not in pages:

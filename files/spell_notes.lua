@@ -137,8 +137,8 @@ local function where( at ) return ( at == "hand" or at == "sky" or at == "front"
 
 -- what appears and where, in a few words
 local function heading( spell, how )
-	local element = name_of( spell.element )
-	if spell.shape then
+	local element = name_of( spell_display_element( spell ) )
+	if spell.shape and not spell.manifest then
 		local animal = DICTIONARY_SIGILS[spell.shape]
 		return animal.name .. " of " .. element .. " (" .. animal.hint .. ")"
 	end
@@ -146,7 +146,6 @@ local function heading( spell, how )
 		local text = ( MANIFEST_NAMES[spell.manifest] or spell.manifest ):gsub( "^%l", string.upper )
 		if spell.manifest == "blade" then
 			text = text .. " " .. dictionary_blade_stroke( spell.behaviors )
-			element = name_of( dictionary_blade_element( spell ) )
 		end
 		-- the Repetition's seal comes as many times as its sigil is drawn
 		if spell.manifest == "repeat" then text = text .. " x" .. math.max( 1, math.floor( spell.repeats or 1 ) ) end
@@ -390,10 +389,13 @@ function spell_notes( data, plain )
 	local entry = spell.named and GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[spell.named]
 	local resonance = spell.resonance and not spell.named and RESONANCE_BY_KEY[spell.resonance]
 	if entry then
-		add( seal_page_title( entry, spell.element ), "head" )
+		-- An old sheet may carry a superseded element. Only pages accepting another
+		-- sigil can have been drawn in a different one.
+		local title = entry.takes and seal_page_title( entry, spell.element ) or entry.name
+		add( title, "head" )
 		add( entry.effect, "body" )
 		-- drawn round another element's sigil than its own: the page in that element (seal_page_takes)
-		if seal_page_title( entry, spell.element ) ~= entry.name then
+		if title ~= entry.name then
 			add( "Drawn round another sigil than its own, it casts in " .. name_of( spell.element ) .. ".", "body" )
 		end
 	elseif resonance and resonance.replaces then

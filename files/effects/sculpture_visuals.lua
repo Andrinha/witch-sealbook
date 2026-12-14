@@ -312,10 +312,18 @@ function sculpture_bird( x, y, big, flip, age, element, fade, style )
 	cues( cx, cy, big, dir, age, element, st, fade )
 end
 
+-- A leftward swimmer mirrors its head and pitches into the current. A full half-turn
+-- would put its eyes and dorsal fin underneath it.
+local function swimming_brush( x, y, big, angle, element, fade, st )
+	local flip = math.cos( angle or 0 ) < 0
+	local pitch = flip and angle - math.pi or angle
+	local line, oval, point = sculpture_brush( x, y, big, pitch, flip, element, fade, st.strong * 0.18 )
+	return line, oval, point, flip and -1 or 1
+end
+
 function sculpture_fish( x, y, big, angle, age, element, fade, style )
 	local st = style_of( style )
-	local line, oval, point = sculpture_brush( x, y, big, angle, false, element, fade, st.strong * 0.18 )
-	local dir = math.cos( angle or 0 ) >= 0 and 1 or -1
+	local line, oval, point, dir = swimming_brush( x, y, big, angle, element, fade, st )
 	oval( 0, 0, 7, 3.5, 0.2, true, 1.6 )
 	oval( 4, -1, 0.7, 0.7, 0.95 )
 	if st.mimic then oval( 4, -1, 1.2, 1.2, 0.8 ) end
@@ -359,7 +367,7 @@ end
 function sculpture_dragon_head( x, y, big, angle, element, fade, style, age )
 	age = age or 0
 	local st = style_of( style )
-	local line, oval, point = sculpture_brush( x, y, big, angle, false, element, fade, st.strong * 0.18 )
+	local line, oval, point, dir = swimming_brush( x, y, big, angle, element, fade, st )
 	local sway = math.sin( age * 0.12 ) * 0.6
 	local jaw = math.sin( age * 0.18 ) * 0.5
 	oval( 0, 0, 5, 4, 0.3, true )
@@ -373,7 +381,6 @@ function sculpture_dragon_head( x, y, big, angle, element, fade, style, age )
 		line( 7, side * 2, 5, side * 6, 0.65 )
 		line( 5, side * 6, -2, side * 7, 0.65 )
 	end
-	local dir = math.cos( angle or 0 ) >= 0 and 1 or -1
 	local cx, cy = point( 0, -2 )
 	cues( cx, cy, big, dir, age, element, st, fade )
 end

@@ -19,7 +19,7 @@ local CLICK = 8       -- a lasso shorter than this (page units) is a click ...
 local REACH = 7       -- ... on marked lines this close to it
 local ROW = 13        -- the menu's rows
 local GLOW = { 0.78, 0.5, 0.08 }        -- the lines circled or under the mouse, drawn over in this (notebook.lua PART_GLOW)
-local PAPER = { 0.95, 0.91, 0.82 }      -- behind words over a drawing (notebook.lua PART_BACK)
+local PAPER = P.NOTE_PAPER
 local SIGN_HIGHLIGHT = { 0.6, 0.6, 0.64 }   -- the highlighter under lines marked as a sign,
 local FRAME_HIGHLIGHT = { 0.52, 0.47, 0.42 } -- as a frame; a sigil's is its element's (highlight_of)
 local HIGHLIGHT_TONE = 175                    -- a sigil's color no lighter than this (luminance, 0-255) ...
@@ -187,19 +187,14 @@ local function bounds( strokes )
 	return minx, maxx, miny, maxy
 end
 
--- the marked lines of 'page' under the mouse at px, py on the page 's' ('size' big) lit, what they are marked as under them
-function K.draw_hover( s, page, px, py, size )
+-- Light the marked lines under the mouse and show their reading beside them.
+function K.draw_hover( s, page, px, py )
 	local list = marked_at( page, px, py )
 	if not list then return end
 	D.strokes( s, list, function() return GLOW, 1 end, nil, 24 )
 	local minx, maxx, miny, maxy = bounds( list )
-	local line = "Marked: " .. K.name( list[1].mark ) .. " - click to change"
-	local w = D.text_width( line )
-	local x = math.max( 2, math.min( size - w - 2, ( minx + maxx - w ) / 2 ) )
-	local y = maxy + 3
-	if y + 11 > size - 3 then y = miny - 12 end
-	s:image( x - 2, y - 1, NOTEBOOK_INK_IMAGE, 19, PAPER, 0.95, ( w + 4 ) / 2, 5.5 )
-	s:text( x, y, line, P.TEXT_COLOR, 18 )
+	local line = "Marked: " .. K.name( list[1].mark ) .. ". Click to change."
+	P.hover_note( s, line, P.TEXT_COLOR, ( minx + maxx ) / 2, miny, maxy, py )
 end
 
 ---- a seal that failed on one symbol ----
@@ -238,6 +233,7 @@ function K.draw_doubt( s, page, face, pos, px, py, size )
 	end
 	local y, over_them = maxy + 3, miny - h - 1
 	if over_them >= 3 and ( y + h > size - 3 or hides( over_them ) < hides( y ) ) then y = over_them end
+	y = math.min( y, size - h - 3 )
 	s:image( x - 2, y - 1, NOTEBOOK_INK_IMAGE, 19, PAPER, 0.95, ( w + 4 ) / 2, h / 2 )
 	for i, line in ipairs( lines ) do s:text( x, y + 11 * ( i - 1 ), line, P.TEXT_COLOR, 18 ) end
 	local bx, by = x + D.text_width( lines[#lines] ) + 4, y + 11 * ( #lines - 1 )
@@ -302,7 +298,7 @@ function K.draw_menu( s, pos, bounds, mx, my )
 	local y = math.floor( math.max( bounds.y0, math.min( bounds.y1 - h, pos.y + menu.y - 6 ) ) )
 	D.rect( x - 1, y - 1, w + 2, h + 2, EDGE, 8, 0.9 )
 	D.rect( x, y, w, h, PAPER, 7, 0.98 )
-	D.text( x + 4, y + 2, title, P.NOTE_COLOR, 4 )
+	D.paper_text( x + 4, y + 2, title, P.NOTE_COLOR, 4 )
 	for i, row in ipairs( rows ) do
 		local ry = y + 14 + ( i - 1 ) * ROW
 		row.x0, row.y0, row.x1, row.y1 = x, ry, x + w, ry + ROW
@@ -314,8 +310,8 @@ function K.draw_menu( s, pos, bounds, mx, my )
 			local color = item.kind == "sigil" and paper_of( sigil_symbol_color( item.key ) ) or P.INK_COLOR
 			P.glyph( D.SCREEN, item.kind, item.key, x + 9, ry + ROW / 2, 10, turn, item.mirror, color, 4 )
 		end
-		D.text( x + 18, ry + 2, row.text, row.kind == "item" and P.TEXT_COLOR or P.NOTE_COLOR, 4 )
-		if row.note then D.text( x + w - 4 - D.text_width( row.note ), ry + 2, row.note, P.NOTE_COLOR, 4 ) end
+		D.paper_text( x + 18, ry + 2, row.text, row.kind == "item" and P.TEXT_COLOR or P.NOTE_COLOR, 4 )
+		if row.note then D.paper_text( x + w - 4 - D.text_width( row.note ), ry + 2, row.note, P.NOTE_COLOR, 4 ) end
 	end
 	menu.rows = rows
 end

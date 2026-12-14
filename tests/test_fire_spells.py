@@ -290,6 +290,26 @@ class FireSpells(unittest.TestCase):
                 self.assertEqual(lua.eval("W.real_fire"), 0)
                 self.assertFalse(list(lua.eval("W.hits").values()))
 
+    def test_snowfending_arch_stays_above_the_target_for_its_whole_lifetime(self):
+        lua = world_runtime()
+        g = lua.globals()
+        e = cast_page(lua, "snowfending")
+        x, y = g.EntityGetTransform(e)[:2]
+        p = g.effect_params(e)
+        dots = []
+        g.fx_dot = lambda px, py, color, vx, vy, life: dots.append((px - x, py - y, vy))
+        for age in range(int(p.frames)):
+            dots.clear()
+            g.simulate(1)
+            for dx, dy, vy in dots:
+                self.assertLessEqual(dy, 1e-6, age)
+                self.assertLessEqual(dx * dx + dy * dy, p.r ** 2 + 1e-6, age)
+            if age % 3 == 0:
+                edge = [dx for dx, dy, vy in dots if vy == 0]
+                self.assertEqual(len(edge), 20)
+                self.assertAlmostEqual(min(edge), -p.r)
+                self.assertAlmostEqual(max(edge), p.r)
+
     def test_snowfending_thaws_every_vanilla_snow_and_ice_material(self):
 
         lua = world_runtime()

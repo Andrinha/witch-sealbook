@@ -1,4 +1,4 @@
-"""Wall Bend's bent brickwork and Sand Cage's panels.
+"""Wall Bend's bent brickwork, Sand Cage's panels and the planks of paths and bridges.
 
 python tests/test_earth_builds.py
 """
@@ -19,6 +19,70 @@ def boxes(lua):
         kind = path.split("/")[-1][:-4]
         out.append((kind, x - image.width / 2, y - image.height / 2, x + image.width / 2, y + image.height / 2))
     return out
+
+
+class Planks(unittest.TestCase):
+    def test_freezing_front_reaches_each_new_plank_including_the_last_one(self):
+        lua = world_runtime()
+        g = lua.globals()
+        effect = cast_page(lua, "icy_road", -40, -175)
+        for frame in range(60):
+            g.simulate(1)
+            p = g.effect_params(effect)
+            _, px, py = p.plan.split(";")[int(p.built) - 1].split(",")
+            self.assertEqual((int(px), int(py)), g.EntityGetTransform(effect)[:2], frame)
+        self.assertEqual(p.built, len(p.plan.split(";")))
+        self.assertFalse(list(g.W.errors.values()))
+
+    def test_a_completed_structure_stops_decoding_its_plan(self):
+        lua = world_runtime()
+        g = lua.globals()
+        effect = cast_page(lua, "sand_bridge", 120, 0)
+        g.simulate(110)
+        g.plan = g.effect_params(effect).plan
+        lua.execute('''
+            local decode = effect_text
+            reads = 0
+            function effect_text(value)
+                if value == plan then reads = reads + 1 end
+                return decode(value)
+            end
+            EFFECT_MODES.build = nil
+            dofile("mods/witch_notebook/files/effects/build.lua")
+        ''')
+        g.simulate(120)
+        self.assertTrue(g.EntityGetIsAlive(effect))
+        self.assertEqual(g.reads, 0)
+        self.assertFalse(list(g.W.errors.values()))
+
+    def test_slopes_connect_without_changing_the_construction_schedule(self):
+        for key, tx, ty in (("sand_bridge", 120, 0), ("boulder_stretch", 117, -108),
+                            ("crystal_ribbon", -90, 50), ("boulder_stretch", 0, -180),
+                            ("icy_road", -60, -165), ("frozen_path", 48, 110)):
+            with self.subTest(key=key, tx=tx, ty=ty):
+                lua = world_runtime()
+                g = lua.globals()
+                effect = cast_page(lua, key, tx, ty)
+                g.simulate(1)
+                p = g.effect_params(effect)
+                plan = [part.split(",") for part in p.plan.split(";")]
+                steps = (len(plan) + 1) // 2 if p.mode == "ribbon" else len(plan)
+                g.simulate(2 * (steps - 1))
+                built = boxes(lua)
+                self.assertEqual(len(plan), g.effect_params(effect).built)
+                self.assertLessEqual(len(built), 3 * len(plan))
+                self.assertEqual({name for name, *_ in built}, {plan[0][0]})
+                ends = {((l + r) / 2, (t + b) / 2) for _, l, t, r, b in built}
+                self.assertTrue(all((int(x), int(y)) in ends for _, x, y in plan))
+                # Every piece touches the previous one along an edge or overlaps it.
+                # Two corners alone leave a diagonal crack between the steps.
+                for a, b in zip(built, built[1:]):
+                    w = min(a[3], b[3]) - max(a[1], b[1])
+                    h = min(a[4], b[4]) - max(a[2], b[2])
+                    self.assertTrue(w >= 0 and h >= 0 and w + h > 0, (a, b))
+                g.simulate(90)
+                self.assertEqual(built, boxes(lua))
+                self.assertFalse(list(g.W.errors.values()))
 
 
 class WallBend(unittest.TestCase):

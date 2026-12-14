@@ -417,7 +417,8 @@ MODES.dart = function( e, p, age, x, y )
 	local wig = math.sin( age * 0.5 ) * 0.6
 	px, py = px + dx / d * step - dy / d * wig, py + dy / d * step + dx / d * wig
 	move_to( e, px, py )
-	draw_shape( sigil_points( p.shape or "fish" ), px, py, 10, math.atan2( dy, dx ), dx < 0, body_color( p.element, 0.35 ), 0.06, 0.6 )
+	-- The written fish faces left, with its forked tail on the right.
+	draw_shape( sigil_points( p.shape or "fish" ), px, py, 10, math.atan2( -dy, -dx ), false, body_color( p.element, 0.35 ), 0.06, 0.6 )
 end
 
 ---- wind and water ----
@@ -503,7 +504,8 @@ MODES.ribbon_flight = function( e, p, age, x, y )
 	local tx, ty = p.tx, p.ty
 	if target ~= 0 and EntityGetIsAlive( target ) then
 		tx, ty = EntityGetTransform( target )
-		ty = ty - 5
+		local ox, oy = creature_box( target )
+		tx, ty = tx + ( ox or 0 ), ty + ( oy or -5 )
 	end
 	local dx, dy = tx - px, ty - py
 	local d = math.sqrt( dx * dx + dy * dy )
@@ -523,10 +525,18 @@ MODES.ribbon_flight = function( e, p, age, x, y )
 	move_to( e, px, py )
 	table.insert( trail, 1, { px, py } )
 	while #trail > 22 do table.remove( trail ) end
-	local c = fx_color( "light", 0.95 )
+	-- Join the five-pixel flight steps so the pennant reads as a single strip.
+	local c, last_x, last_y = fx_color( "light", 0.95 )
 	for i, q in ipairs( trail ) do
 		local wave = math.sin( i * 0.6 - age * 0.5 ) * 1.5
-		fx_dot( q[1], q[2] + wave, c, 0, 0, 0.05 )
+		local x, y = q[1], q[2] + wave
+		if last_x then
+			local dx, dy = x - last_x, y - last_y
+			local steps = math.ceil( math.sqrt( dx * dx + dy * dy ) )
+			for j = 1, steps - 1 do fx_dot( last_x + dx * j / steps, last_y + dy * j / steps, c, 0, 0, 0.03 ) end
+		end
+		fx_dot( x, y, c, 0, 0, 0.03 )
+		last_x, last_y = x, y
 	end
 end
 

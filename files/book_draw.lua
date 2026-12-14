@@ -41,19 +41,24 @@ function D.set_scale( k )
 end
 
 -- text measured in the book's units (the font is drawn at 'scale' times the UI scale)
-function D.text_dimensions( str, scale )
-	local w, h = GuiGetTextDimensions( gui, str, ( scale or 1 ) * ui_scale )
+function D.text_dimensions( str, scale, font )
+	local w, h = GuiGetTextDimensions( gui, str, ( scale or 1 ) * ui_scale, 2, font or "", true )
 	return w / ui_scale, h / ui_scale
 end
 function D.text_width( str, scale )
 	return ( D.text_dimensions( str, scale ) )
 end
 
-function D.text( x, y, str, color, z, alpha, scale )
+function D.text( x, y, str, color, z, alpha, scale, font )
 	GuiZSetForNextWidget( gui, D.z( z or 20 ) )
 	if color then GuiColorSetForNextWidget( gui, color[1], color[2], color[3], alpha or 1 ) end
-	GuiText( gui, x * ui_scale, y * ui_scale, str, ( scale or 1 ) * ui_scale )
-	return D.text_dimensions( str, scale )
+	GuiText( gui, x * ui_scale, y * ui_scale, str, ( scale or 1 ) * ui_scale, font or "", true )
+	return D.text_dimensions( str, scale, font )
+end
+
+-- Use the same ink on a resting page as on a turning one. HUD labels keep the game's shadow.
+function D.paper_text( x, y, str, color, z, scale )
+	return D.text( x, y, str, color, z, nil, scale, BOOK_PAPER_FONT )
 end
 
 function D.image( x, y, file, z, color, alpha, sx, sy )
@@ -82,6 +87,16 @@ end
 function D.rect( x, y, w, h, color, z, alpha )
 	-- NOTEBOOK_INK_IMAGE is 2x2
 	D.image( x, y, NOTEBOOK_INK_IMAGE, z, color, alpha, w / 2, h / 2 )
+end
+
+-- Both the wheel and the open book dim the game, behind even the quire's loose straps (46.4).
+D.BACKDROP_COLOR = { 0.035, 0.02, 0.075 }
+function D.open_fade( age )
+	local open = 1 - math.max( 0, 1 - age / 10 ) ^ 3
+	return 0.4 + open * 0.6, open
+end
+function D.backdrop( w, h, alpha )
+	D.rect( 0, 0, w, h, D.BACKDROP_COLOR, 50, 0.53 * alpha )
 end
 
 -- A soft shadow 'w' long falling away from x to the right (w > 0) or to the left (w < 0), 'h' high; 'vertical': falling
@@ -191,9 +206,13 @@ function Flat:dot( px, py, color, alpha, z )
 	D.image( x - w, y - w, NOTEBOOK_BRUSH_IMAGE, z or 25, color, alpha, w / NOTEBOOK_BRUSH_RES )
 end
 function Flat:text( px, py, str, color, z, scale )
-	local w = D.text_width( str, scale )
-	if D.covered and self:hidden( self.x + px, self.y + py, self.x + px + w, self.y + py + 9 ) then return w end
-	return D.text( self.x + px, self.y + py, str, color, z, nil, scale )
+	local x, y = self.x + px, self.y + py
+	if self == D.SCREEN then return D.text( x, y, str, color, z, nil, scale ) end
+	if D.covered then
+		local w = D.text_dimensions( str, scale, BOOK_PAPER_FONT )
+		if self:hidden( x, y, x + w, y + 9 * ( scale or 1 ) ) then return w end
+	end
+	return D.paper_text( x, y, str, color, z, scale )
 end
 function Flat:page( kind )
 	if D.covered and self:hidden( self.x, self.y, self.x + self.size, self.y + self.size ) then return end

@@ -204,6 +204,7 @@ function S.load( key )
 	for i = 1, count do
 		local seal = {}
 		for _, field in ipairs( SEAL_FIELDS ) do seal[field] = GlobalsGetValue( S.seal_var( st, i, field ), "" ) end
+		if seal.spell ~= "" then seal.color = spell_display_element( parse_spell_data( seal.spell ) ) end
 		S.load_seal_strokes( seal )
 		if seal.draft == "1" then
 			seal.point_count = 0

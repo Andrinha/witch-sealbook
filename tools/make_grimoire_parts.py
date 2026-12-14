@@ -1,18 +1,21 @@
 """What each part of a wiki seal's drawing is: the book names the part under the mouse on a grimoire page or a pasted
-sheet (notebook.lua draw_parts). Reading a page there would take the game up to seconds, so it is read here, once, the
-way the book reads a wiki's seal drawn by hand (seal.lua seal_parts: the parts its reading is sure of, their twins round
-the ring, the seal's own glyphs); written to files/grimoire_parts.lua - each part's kind, key, whether inverted, and the
+sheet (notebook.lua draw_parts). For a template drawing, keep each symbol with exactly the strokes that made it.
+Traced and freehand drawings use the same reading as a hand-drawn copy (seal.lua seal_parts). Both are saved in
+files/grimoire_parts.lua - each part's kind, key, whether inverted, and the
 strokes it is drawn with (indices into grimoire_strokes( entry )).
 
     python tools/make_grimoire_parts.py      (needs: pip install lupa; run after tools/make_grimoire.py)
 """
+import math
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(MOD, "tests"))
+sys.path.insert(0, HERE)
 import harness  # noqa: E402
+import make_grimoire as pages  # noqa: E402
 
 OUT = os.path.join(MOD, "files", "grimoire_parts.lua")
 
@@ -38,12 +41,40 @@ end
 '''
 
 
+def recipe_parts(lua, entry):
+    spell = pages.G.BY_KEY.get(entry.key)
+    if not spell or not spell.symbols or any(s[0] == "raw" for s in spell.symbols):
+        return None
+    parts = []
+    strokes = pages.render_recipe(lua, spell, parts=parts)
+    if pages.encode(strokes) != entry.strokes:
+        # A previously generated page may predate a template change. Never guess its indices.
+        print(f"{entry.key}: reading existing strokes (drawing differs from recipe)")
+        return None
+    g = lua.globals()
+    out = []
+    for symbol, indices in parts:
+        kind = symbol[0]
+        key = "glaive" if kind == "glaive" else symbol[1]
+        inverted = False
+        if kind == "sign" and g.DICTIONARY_SIGNS[key].invertible is not False:
+            _, _, x, y, _, point = symbol
+            if x or y:
+                # Coordinates are local to the ring, even on a linked or inner seal.
+                pose = math.radians(point) - math.atan2(-y, -x)
+                inverted, _ = g.sign_pose(key, pose, True)
+        out.append(f"{kind}:{key}:{int(inverted)}:{','.join(map(str, indices))}")
+    return ";".join(out)
+
+
 def main():
     lua = harness.load_reader()
     read = lua.execute(READ)
     lines, named, marks = [], 0, 0
     for entry in lua.eval("GRIMOIRE").values():
-        text = read(entry)
+        text = recipe_parts(lua, entry)
+        if text is None:
+            text = read(entry)
         if text:
             lines.append(f'\t{entry["key"]} = "{text}",\n')
             for part in text.split(";"):

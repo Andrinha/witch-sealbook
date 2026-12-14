@@ -5,10 +5,10 @@ local MODES = {}
 
 local done = effect_done
 
--- a dome or ring of dots marking the zone's edge
-local function edge( x, y, r, color, count, turn, half )
+-- a ring of dots marking the zone's edge
+local function edge( x, y, r, color, count, turn )
 	for i = 0, count - 1 do
-		local a = turn + ( half and math.pi + math.pi * i / ( count - 1 ) or i / count * 2 * math.pi )
+		local a = turn + i / count * 2 * math.pi
 		fx_dot( x + math.cos( a ) * r, y + math.sin( a ) * r, color, 0, 0, 0.06 )
 	end
 end
@@ -47,8 +47,19 @@ MODES.snowfend = function( e, p, age, x, y )
 		light( e, 255, 180, 110, p.r * 2 )
 		effect_sound( "magic", x, y )
 	end
-	if age % 3 == 0 then edge( x, y, p.r, fx_color( "fire", 0.6, 0.5 ), 20, age * 0.004, true ) end
-	if age % 4 == 0 then fx_dot( x + Random( -p.r, p.r ), y - Random( 0, p.r ), fx_color( "fire", 0.5, 0.7 ), 0, -10, 0.8 ) end
+	if age % 3 == 0 then
+		-- Let the heat shimmer along the arch while both ends stay on the ground.
+		local color, sway = fx_color( "fire", 0.6, 0.5 ), 0.07 * math.sin( age * 0.05 )
+		for i = 0, 19 do
+			local a = math.pi * i / 19
+			a = a + sway * math.sin( a )
+			fx_dot( x - math.cos( a ) * p.r, y - math.sin( a ) * p.r, color, 0, 0, 0.06 )
+		end
+	end
+	if age % 4 == 0 then
+		local a, r = Random( 0, 314 ) * 0.01, p.r * math.sqrt( Random( 0, 100 ) * 0.01 )
+		fx_dot( x + math.cos( a ) * r, y - math.sin( a ) * r, fx_color( "fire", 0.5, 0.7 ), 0, -10, 0.8 )
+	end
 end
 
 -- Warmth Retention: an even warmth - nothing freezes here and ice slowly melts

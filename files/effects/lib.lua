@@ -330,16 +330,23 @@ function nearest_creature( x, y, r, caster )
 	return best
 end
 
--- a creature's body by its hitbox: how far its middle is from its feet (negative: up), and half its diagonal
-function creature_body( id )
+-- The hitbox's center relative to the entity origin, and its half-width and half-height.
+-- Some creatures have their origin at their feet, others near their middle.
+function creature_box( id )
 	local box = EntityGetFirstComponentIncludingDisabled( id, "HitboxComponent" )
 	if box then
 		local x0, x1 = ComponentGetValue2( box, "aabb_min_x" ), ComponentGetValue2( box, "aabb_max_x" )
 		local y0, y1 = ComponentGetValue2( box, "aabb_min_y" ), ComponentGetValue2( box, "aabb_max_y" )
 		if type( x0 ) == "number" and type( x1 ) == "number" and type( y0 ) == "number" and type( y1 ) == "number" and y0 < y1 then
-			return ( y0 + y1 ) / 2, math.sqrt( ( x1 - x0 ) ^ 2 + ( y1 - y0 ) ^ 2 ) / 2
+			return ( x0 + x1 ) / 2, ( y0 + y1 ) / 2, math.abs( x1 - x0 ) / 2, ( y1 - y0 ) / 2
 		end
 	end
+end
+
+-- How far the middle is above the origin (negative: up), and half the diagonal.
+function creature_body( id )
+	local _, oy, w, h = creature_box( id )
+	if oy then return oy, math.sqrt( w * w + h * h ) end
 	return -5, 8
 end
 

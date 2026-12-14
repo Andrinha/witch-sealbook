@@ -815,6 +815,20 @@ class LightSpells(unittest.TestCase):
         self.assertAlmostEqual(y, -64, delta=1)
         self.assertFalse(list(lua.eval("W.errors").values()))
 
+    def test_lamp_bracket_uses_nearer_wall_in_a_narrow_shaft(self):
+        for left, right, plate in ((91, 115, 91), (85, 109, 107), (89, 112, 110)):
+            with self.subTest(left=left, right=right):
+                lua, e, drawn, _ = self.lamp("floatglow_anchored")
+                lua.globals().LEFT, lua.globals().RIGHT = left, right
+                lua.execute("""
+                    function RaytraceSurfaces(x1, y1, x2, y2)
+                        local wall = x2 > x1 and RIGHT or LEFT
+                        return (x1 - wall) * (x2 - wall) <= 0, wall, y1
+                    end
+                    simulate(1)
+                """)
+                self.assertEqual(self.parts(drawn)["plate"][0][0], plate)
+
     def test_anchored_lamp_hangs_on_a_wall_bracket_until_the_wall_is_gone(self):
         for wall in (112, -112):
             with self.subTest(wall=wall):

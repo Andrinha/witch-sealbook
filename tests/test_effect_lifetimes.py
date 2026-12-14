@@ -2,7 +2,7 @@
 
 import unittest
 
-from harness import cast_page, world_runtime
+from harness import cast_page, freeze_enemies, world_runtime
 
 
 class EffectLifetimes(unittest.TestCase):
@@ -16,6 +16,29 @@ class EffectLifetimes(unittest.TestCase):
 
     def gravity(self):
         return self.g.ComponentGetValue2(self.platform, "pixel_gravity")
+
+    def test_sylph_wind_circles_the_boots_above_ground_and_trails_in_flight(self):
+        g = self.g
+        cd = g.EntityGetFirstComponent(g.PLAYER, "CharacterDataComponent")
+        cast_page(self.lua, "sylph_shoes")
+        dots = []
+
+        def capture(x, y, *args):
+            px, py = g.EntityGetTransform(g.PLAYER)[:2]
+            dots.append((x - px, y - py))
+
+        g.fx_dot = capture
+        for grounded in (True, False, True):
+            g.ComponentSetValue2(cd, "is_on_ground", grounded)
+            dots.clear()
+            g.simulate(20)
+            self.assertEqual(len(dots), 40)
+            self.assertTrue(all(abs(x) <= 5 for x, _ in dots))
+            if grounded:
+                # The player's collision box ends at +2.1, the soles at +2.
+                self.assertTrue(all(-2 <= y < 2 for _, y in dots))
+            else:
+                self.assertTrue(all(4 <= y <= 6 for _, y in dots))
 
     def reduce(self, id, duration):
         effect = self.g.effect_spawn("held", "shrunk", 0, 0, self.lua.table(
@@ -108,6 +131,81 @@ class EffectLifetimes(unittest.TestCase):
         self.g.ComponentSetValue2(self.platform, "pixel_gravity", 50)
         self.g.simulate(3)
         self.assertEqual(50, self.gravity())
+
+    def test_pennant_flies_as_a_continuous_strip_toward_the_body(self):
+        g = self.g
+        freeze_enemies(self.lua, ((120, -40), (250, -80), (270, -80)))
+        # Spearbot spans 30 pixels, with its feet near its entity origin.
+        box = g.EntityGetFirstComponent(g.ENEMIES[1], "HitboxComponent")
+        g.ComponentSetValue2(box, "aabb_min_y", -28)
+        cast_page(self.lua, "capture_pennant", 120, -40)
+        points = []
+        g.fx_dot = lambda x, y, *args: points.append((x, y))
+        for _ in range(21):
+            points.clear()
+            g.simulate(1)
+        self.assertGreater(points[0][0] - points[-1][0], 95)
+        self.assertLess(abs(points[0][1] + 53), 4)
+        for (x, y), (px, py) in zip(points, points[1:]):
+            self.assertLessEqual((x - px) ** 2 + (y - py) ** 2, 1.00001)
+        self.assertLess(len(points), 170)
+
+    def test_pennant_wrap_tracks_a_changing_hitbox_and_draws_behind_the_creature(self):
+        g = self.g
+        enemy = g.ENEMIES[1]
+        box = g.EntityGetFirstComponent(enemy, "HitboxComponent")
+        g.ComponentSetValue2(box, "aabb_min_x", -10)
+        g.ComponentSetValue2(box, "aabb_max_x", 10)
+        g.ComponentSetValue2(box, "aabb_min_y", -28)
+        x, y = g.EntityGetTransform(enemy)[:2]
+        g.hold_creature(enemy, 80, "ribbon")
+        g.simulate(22)
+        points = []
+
+        def capture(px, py, color, vx, vy, life, gravity=None, front=None):
+            if front is not None:
+                points.append((px - x, py - y, front))
+
+        g.fx_dot = capture
+        for factor in (1, .5, 1):
+            if factor == .5:
+                self.reduce(enemy, 3)
+            points.clear()
+            g.simulate(1)
+            self.assertEqual({False, True}, {front for _, _, front in points})
+            self.assertLessEqual(len(points), 120)
+            self.assertAlmostEqual(max(px for px, _, _ in points), 10 * factor + 2, delta=.15)
+            center = (points[0][1] + points[-1][1]) / 2
+            self.assertAlmostEqual(center, -13 * factor, delta=1.6)
+            if factor == .5:
+                g.simulate(3)
+
+    def test_binding_particles_follow_the_center_of_a_tall_offset_body(self):
+        g = self.g
+        freeze_enemies(self.lua, ((120, -40), (250, -80), (270, -80)))
+        enemy = g.ENEMIES[1]
+        box = g.EntityGetFirstComponent(enemy, "HitboxComponent")
+        for field, value in (("min_x", -4), ("max_x", 8), ("min_y", -28), ("max_y", 2)):
+            g.ComponentSetValue2(box, "aabb_" + field, value)
+        x, y = g.EntityGetTransform(enemy)[:2]
+        points = []
+        g.fx_dot = lambda px, py, *args: points.append((px - x - 2, py - y + 13))
+        for mode in ("time", "wax", "water", "sand"):
+            points.clear()
+            g.hold_creature(enemy, 1, mode)
+            g.simulate(1)
+            if mode == "sand":
+                self.assertEqual(len(points), 5)
+                self.assertTrue(all(abs(px) <= 11 and abs(py) <= 16 for px, py in points))
+            else:
+                # The twelve clock marks, the golden wax impression, or the water rim without the rising bubble.
+                ring = {"time": points[:12], "wax": points[-8:], "water": points[:-1]}[mode]
+                self.assertGreaterEqual(len(ring), 8)
+                self.assertAlmostEqual(sum(px for px, _ in ring), 0)
+                self.assertAlmostEqual(sum(py for _, py in ring), 0)
+                if mode == "water":
+                    self.assertGreater(ring[0][0], (6 ** 2 + 15 ** 2) ** .5)
+            g.simulate(1)
 
     def test_holding_a_creature_preserves_its_orientation_and_scale(self):
         g = self.g

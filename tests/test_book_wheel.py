@@ -115,6 +115,113 @@ def bearing(g, degrees, radius=78):
 
 
 class Wheel(unittest.TestCase):
+    def test_book_and_wheel_share_one_full_screen_fade_behind_everything(self):
+        lua, g = stocked()
+        lua.execute("""
+            local begin, image = GuiStartFrame, GuiImage
+            function GuiStartFrame(...)
+                begin(...)
+                shade, back = nil, -math.huge
+            end
+            function GuiColorSetForNextWidget(_, r, g, b, a) tint = {r, g, b, a} end
+            function GuiImage(gui, id, x, y, file, a, sx, sy)
+                image(gui, id, x, y, file, a, sx, sy)
+                if file == NOTEBOOK_INK_IMAGE and x == 0 and y == 0 then
+                    assert(not shade, "two dimming layers")
+                    shade = {w=sx*2, h=sy*2, tint=tint, alpha=a, z=depth}
+                else
+                    back = math.max(back, depth)
+                end
+            end
+        """)
+
+        def capture():
+            shade = g.shade
+            self.assertIsNotNone(shade)
+            self.assertAlmostEqual(g.SW, shade.w)
+            self.assertAlmostEqual(g.SH, shade.h)
+            self.assertGreater(shade.z, g.back)
+            self.assertLess(shade.z, -1000)
+            return shade.alpha, tuple(shade.tint[i] for i in range(1, 5))
+
+        g.settings[PREFIX + "ui_scale"] = 75
+        hold(g)
+        wheel = [capture()]
+        for _ in range(10):
+            g.notebook_update()
+            wheel.append(capture())
+        self.assertLess(wheel[0][0], wheel[-1][0])
+        self.assertEqual(.53, wheel[-1][0])
+        release(g)
+        for _ in range(8):
+            g.notebook_update()
+        self.assertIsNone(g.shade)
+
+        for key in ("book", "tome", "quire"):
+            g.GlobalsSetValue(g.book_var(key, "opened"), "1")
+        R.toggle_book(g)
+        book = [capture()]
+        for _ in range(10):
+            g.notebook_update()
+            book.append(capture())
+        self.assertEqual(wheel, book)
+        for w, h, percent, button, key in ((427, 240, 125, 900103, "tome"), (853.5, 360, 50, 900101, "quire"),
+                                           (640, 360, 100, 900007, "quire"), (640, 360, 75, 900002, "quire")):
+            g.SW, g.SH = w, h
+            g.settings[PREFIX + "ui_scale"] = percent
+            R.press_button(g, button)
+            g.notebook_update()
+            self.assertEqual(key, g.notebook_view()[0]["def"].key)
+            self.assertEqual(wheel[-1], capture())
+        self.assertTrue(g.BookMouse.calibrating)
+        R.toggle_book(g)
+        self.assertIsNone(g.shade)
+
+    def test_elements_on_sheets_wheel_and_old_pages_agree_with_the_spell(self):
+        _, g = runtime("water_dragon:ink;raincleaver:ink;flame_shot:ink;")
+        rows = {r.key: r.element for r in g.sheets_rank(g.GRIMOIRE).values()}
+        for element, keys in (("water", ("water_dragon", "raincleaver")),
+                              ("wind", ("skysoaring", "wayward_whorlwind")),
+                              ("sand", ("sand_cage", "serpents_bed"))):
+            for key in keys:
+                self.assertEqual(element, rows[key], key)
+        st = g.BookStore.load("book")
+        saved = dict(g.globals)
+        # A Water Dragon from a previous run, the water in Raincleaver's sub-seals,
+        # and a Flame Shot in another element, drawn by the player.
+        for i, old in enumerate(("crystal", "light", "fire"), 1):
+            saved[g.BookStore.seal_var(st, i, "color")] = old
+            saved[g.BookStore.seal_var(st, i, "starred")] = str(i)
+        dragon = g.BookStore.seal_var(st, 1, "spell")
+        saved[dragon] = saved[dragon].replace("element=water", "element=crystal")
+        shot = g.BookStore.seal_var(st, 3, "spell")
+        saved[shot] = saved[shot].replace("element=fire", "element=earth")
+
+        _, g = runtime(saved=saved)
+        w = hold(g)
+        for i, element in enumerate(("water", "water", "earth"), 1):
+            self.assertEqual(element, w.st.seals[i].color)
+            self.assertEqual(g.DICTIONARY_ELEMENTS[element].name, w.slots[i].element)
+        self.assertEqual("Water Dragon", g.spell_notes(saved[dragon])[1].text)
+        self.assertIn("Earth", g.spell_notes(saved[shot])[1].text)
+        self.assertEqual(saved[dragon], g.globals[dragon])
+
+    def test_dye_ties_follow_the_palette_in_any_save_order(self):
+        _, g = runtime("flame_shot:ink;")
+        st = g.BookStore.load("book")
+        star_sheets(g, 1)
+        spell = st.seals[1].spell
+        for mix, key, share in (("gold:0.5,blood:0.5", "blood", 0.5),
+                                ("blood:0.5,gold:0.5", "blood", 0.5),
+                                ("blood:0.49,gold:0.51", "gold", 0.51)):
+            dye, amount = g.ink_main_dye(g.ink_mix(mix))
+            self.assertEqual((key, share), (dye.key, amount))
+            st.seals[1].spell = spell + ";ink=" + mix
+            w = hold(g)
+            self.assertTrue(w.slots[1].drop.endswith("drop_" + key + ".png"))
+            release(g)
+        self.assertEqual((None, 0), g.ink_main_dye(g.ink_mix("ink:1")))
+
     def test_game_entrypoint_prepares_the_sheet_images_before_play(self):
         lua = bare_runtime()
         lua.execute(STUBS + """

@@ -9,7 +9,7 @@ local D = BookDraw
 -- on paper
 P.INK_COLOR = { 0.12, 0.1, 0.2 }
 P.TEXT_COLOR = { 0.25, 0.18, 0.12 }
-P.NOTE_COLOR = { 0.52, 0.44, 0.34 }
+P.NOTE_COLOR = { 0.44, 0.36, 0.27 }
 P.ERROR_COLOR = { 0.7, 0.15, 0.1 }
 P.RIBBON_COLOR = { 0.72, 0.12, 0.18 }
 P.TITLE_COLOR = { 0.46, 0.1, 0.12 }
@@ -41,6 +41,37 @@ local function stroke_look( stroke, element_color, ink_key )
 	return ink.color, ink.alpha or 1
 end
 
+-- Some printed seals extend beyond their ring. Fit the actual ink between the heading,
+-- folio and frame, leaving the ribbon corner free even before this page is selected.
+-- Only immutable grimoire strokes are measured. Drawing and hover use the same scale.
+local print_scales = setmetatable( {}, { __mode = "k" } )
+function P.print_scale( def, list, kind )
+	local sheet = kind == "sheet" or kind == "dark"
+	local scale = sheet and def.sheet_scale or 1
+	if def.round then return scale end
+	local cache = print_scales[list] or {}
+	local key = def.key .. kind
+	if cache[key] then return cache[key] end
+	local look, half = BOOK_LOOKS[def.key], def.page / 2
+	local margin = sheet and look.sheet_margin or look.print_margin
+	if kind == "dark" then margin = margin + 6 end -- burnt edge
+	local side = half - margin
+	local top = half - math.max( margin, ( sheet and look.sheet_name_y or look.name_y ) + 11 )
+	local bottom = half - math.max( margin, look.number_y + 6 )
+	local r = look.ribbon
+	local rx, ry = half - r.x - 2, half - ( r.h - r.y ) - 2
+	local k, c, excess = def.page / SEAL_PAGE_SIZE * scale, SEAL_PAGE_SIZE / 2, 1
+	for _, stroke in ipairs( list ) do
+		for _, p in ipairs( stroke ) do
+			local x, y = ( p.x - c ) * k, ( p.y - c ) * k
+			excess = math.max( excess, math.abs( x ) / side, -y / top, y / bottom, math.min( x / rx, -y / ry ) )
+		end
+	end
+	cache[key] = scale / excess
+	print_scales[list] = cache
+	return cache[key]
+end
+
 -- the pen's drawing on a page of the open book: 'grimoire' - in the grimoire's units, scaled to the page ('scale': a
 -- little smaller, a sheet pasted in)
 function P.strokes( s, list, element_color, z, ink_key, grimoire, scale )
@@ -55,6 +86,37 @@ end
 function P.centered( s, y, str, color, margin )
 	str = D.fitted( str, size - ( margin or 8 ) )
 	s:text( ( size - D.text_width( str ) ) / 2, y, str, color )
+end
+
+-- A note on the paper about the lines under the pen. Keep the whole backing on this
+-- page, even for tall symbols and for the Palm Quire's narrow, round leaves.
+P.NOTE_PAPER = { 0.95, 0.91, 0.82 }
+function P.hover_note( s, text, color, cx, top, bottom, py )
+	local round = s.def.round
+	local lines, w = {}, 0
+	function lines:text( _, _, line )
+		w = math.max( w, D.text_width( line ) )
+		self[#self + 1] = line
+	end
+	D.wrapped( lines, 0, 0, size - ( round and 24 or 12 ), text, color )
+	local h = 11 * #lines
+	local x = math.max( 4, math.min( size - w - 4, cx - w / 2 ) )
+	local margin = 3
+	if round then
+		x = ( size - w ) / 2
+		-- Chord wide enough for the longest line and the paper behind it.
+		margin = size / 2 - math.sqrt( ( size / 2 - 2 ) ^ 2 - ( w / 2 + 2 ) ^ 2 )
+	end
+	local y = bottom + 3
+	if y + h > size - margin then
+		y = top - h - 1
+		if y < margin then y = py < size / 2 and size - margin - h or margin end
+	end
+	y = math.max( margin, y )
+	s:image( x - 2, y - 1, NOTEBOOK_INK_IMAGE, 19, P.NOTE_PAPER, 0.95, ( w + 4 ) / 2, h / 2 )
+	for i, line in ipairs( lines ) do
+		s:text( x + ( w - D.text_width( line ) ) / 2, y + 11 * ( i - 1 ), line, color, 18 )
+	end
 end
 
 -- a title with a flourish under it
@@ -81,6 +143,7 @@ end
 -- decorative sigils and the frames - each with its icon, name and what it does, then the inks
 -- shorter words where the dictionary's don't fit a column of the page: { name, note }
 local SHORT = { flicker = { "Flickering" }, unburning = { "Unburning", "cold fire" }, aeriforms = { nil, "air bubble" },
+	repetition = { nil, "casts again" }, sword = { nil, "magic blade" },
 	underfoot = { "Underfoot" }, whorl = { "Whorling" }, purification = { "Purify" }, obliviation = { "Obliviate" },
 	concealment = { "Conceal" }, leech = { "Leech" }, dispersion = { nil, "outwards" }, convergence = { "Converge" },
 	stability = { nil, "hangs" }, regions = { nil, "where" }, sights = { "Sights", "aims" }, strengthen = { "Strength" },
@@ -158,7 +221,8 @@ local function draw_ink_rows( s, top, width, inks )
 	local x = 8
 	for _, ink in ipairs( inks ) do
 		P.bottle( s, x, top + 1, ink, 1, 21, 0.8 )
-		local name_color = ink.alpha and { 0.36, 0.44, 0.58 } or ink.color
+		local c = ink.color
+		local name_color = paper_of( { c[1] * 255, c[2] * 255, c[3] * 255 } )
 		s:text( x + 15, top, ink.name, name_color )
 		top = D.wrapped( s, x + 15, top + 9, width - 15, "+ " .. ( ink.dye or "" ) .. ": " .. ( ink.hint or ink.text ), P.TEXT_COLOR, 9 ) + 5
 	end
@@ -339,7 +403,7 @@ end
 -- The element sigils, each drawn big in its color, its name under it
 local function elements_page( s, rows )
 	heading( s, 6, "The element sigils", P.TITLE_COLOR )
-	note( s, size / 2, 22, "one in the middle of every seal", P.NOTE_COLOR )
+	note( s, size / 2, 22, "draw one or mix two in the middle", P.NOTE_COLOR )
 	local per_row, cw = 4, ( size - 16 ) / 4
 	for i, row in ipairs( rows ) do
 		local r, col = math.floor( ( i - 1 ) / per_row ), ( i - 1 ) % per_row
@@ -363,23 +427,25 @@ local function margin_page( s )
 		sketch( s, template_strokes( fire, x, y, framed and 8 or 10 ), fire_color )
 	end
 	-- facing out: the other way round
-	local x, y = 46, 50
+	local x, y = 46, 47
 	seal( x, y )
 	sketch( s, template_strokes( sign, x, y + 11, 8, math.pi ), P.INK_COLOR )
-	sketch( s, arrow( x + 9, y + 12, x + 9, y + 26, {} ), P.GOLD_INK )
+	sketch( s, arrow( x + 9, y + 10, x + 9, y + 21, {} ), P.GOLD_INK )
 	note( s, x, y + R + 6, "facing out:", P.TEXT_COLOR )
 	note( s, x, y + R + 15, "the other way", P.NOTE_COLOR )
-	-- sideways: it spins
+	-- Two directional signs tilted the same way spin the spell (seal_spell.lua).
 	x = 134
 	seal( x, y )
-	sketch( s, template_strokes( sign, x, y + 11, 8, math.pi / 2 ), P.INK_COLOR )
+	local column, tilt = TEMPLATES_SIGNS.column[1], math.pi / 3
+	sketch( s, template_strokes( column, x, y + 11, 7, tilt ), P.INK_COLOR )
+	sketch( s, template_strokes( column, x, y - 11, 7, tilt + math.pi ), P.INK_COLOR )
 	local spin = arc( x, y, R + 5, -0.4, 1.0, {} )
 	local tip = spin[1][#spin[1]]
 	spin[#spin + 1] = { { x = tip.x, y = tip.y }, { x = tip.x + 3.5, y = tip.y - 1 } }
 	spin[#spin + 1] = { { x = tip.x, y = tip.y }, { x = tip.x + 0.5, y = tip.y - 4 } }
 	sketch( s, spin, P.GOLD_INK )
-	note( s, x, y + R + 6, "sideways:", P.TEXT_COLOR )
-	note( s, x, y + R + 15, "it spins", P.NOTE_COLOR )
+	note( s, x, y + R + 6, "tilt two columns:", P.TEXT_COLOR )
+	note( s, x, y + R + 15, "the shot spins", P.NOTE_COLOR )
 	-- bigger: stronger
 	x, y = 46, 110
 	sketch( s, template_strokes( sign, x - 15, y + 6, 8 ), P.INK_COLOR )

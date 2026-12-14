@@ -1,8 +1,10 @@
-"""Preview real Lua particle calls; output is approximate, not a Noita screenshot."""
+"""Preview the Lua light effects, including their lamp sprites and trays."""
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-from harness import world_runtime, cast_page
+from fluid_render_capture import texture
+from harness import world_runtime, cast_page, wall
+from render_floatglow import WALL
 from test_light_spells import still_player, item, hold_book, KEYS
 import wiki_spells as Wiki
 
@@ -14,7 +16,7 @@ def render(key):
     lua = world_runtime()
     still_player(lua, 0, -20)
     lua.execute("for _, id in ipairs(ENEMIES) do EntityKill(id) end")
-    tick, particles = [0], []
+    tick, particles, sprites = [0], [], []
 
     def particle(material, x, y, count, vx, vy, packed, lmin, lmax, force, front, collide, randomize, gx, gy):
         packed = int(packed) & 0xFFFFFFFF
@@ -22,6 +24,9 @@ def render(key):
         particles.append((tick[0], x, y, vx, vy, rgb, (packed >> 24) / 255, max(lmin, 1 / 60), gy))
 
     lua.globals().GameCreateCosmeticParticle = particle
+    lua.globals().GameCreateSpriteForXFrames = lambda path, x, y, *rest: sprites.append((path, x, y))
+    if key == "floatglow_anchored":
+        wall(lua, WALL)
     if key == "glowstone_path":
         lua.execute("GROUND = 10")
     if key == "light_tracer":
@@ -39,6 +44,7 @@ def render(key):
     frames = []
     for frame in range(120):
         tick[0] = frame
+        sprites.clear()
         if key == "light_tracer" and frame in (30, 60):
             cast_page(lua, key, *( (160, -75) if frame == 30 else (230, -5) ))
         if key == "light_tracer" and frame in (90, 105):
@@ -52,7 +58,22 @@ def render(key):
         scale = 0.85 if key == "ancient_light_beacon" else 1
         ox, oy = 65, 155
         draw.line((0, oy + 10 * scale, 360, oy + 10 * scale), fill=(43, 39, 44))
-        bg.paste(book, (ox - 12, round(oy - 40 * scale) - book.height // 2), book)
+        if key == "floatglow_anchored":
+            draw.rectangle((ox + WALL, 0, bg.width, oy + 10), fill=(58, 52, 56))
+        if key in ("glowstone_path", "carousel", "floatglow", "bird_of_light"):
+            px, py = lua.eval("EntityGetTransform")(lua.globals().PLAYER)[:2]
+            bx, by = ox + px - book.width // 2, oy + py - 7
+        else:
+            bx, by = ox - 12, oy - 40 * scale
+        if key != "light_tracer" or not 90 <= frame < 105:
+            bg.paste(book, (round(bx), round(by) - book.height // 2), book)
+        # A detached or wall-mounted tray has a physics body, which draws itself in Noita.
+        for body in lua.eval("EntityGetWithTag")("witch_lamp_tray").values():
+            x, y = lua.eval("EntityGetTransform")(body)[:2]
+            sprites.append(("mods/witch_notebook/files/gfx/floatglow_tray.png", x, y))
+        for path, x, y in sprites:
+            image = texture(path)
+            bg.paste(image, (round(ox + x - image.width / 2), round(oy + y - image.height / 2)), image)
         if key == "light_tracer":
             for x, y in ((50, -40), (160, -75), (230, -5)):
                 draw.polygon([(ox+x-3,oy+y), (ox+x,oy+y-5), (ox+x+3,oy+y), (ox+x,oy+y+3)], fill=(90, 100, 125))

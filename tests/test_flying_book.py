@@ -18,6 +18,12 @@ class FlyingBook(unittest.TestCase):
         lua.globals().GameCreateSpriteForXFrames = lambda path, x, y, *rest: drawn.append((path, x, y))
         effect = cast_page(lua, "expansion_levitation")
         lua.eval("effect_set")(effect, "frames", 200)
+        surfaces = {}
+        for name in ("small", "mid", "1", "2", "3"):
+            path = BOOK + name + ".png"
+            image = texture(path)
+            top = min(row for row in range(image.height) if image.getpixel((image.width // 2, row))[3])
+            surfaces[path] = top - image.height // 2
         frames = []
         for _ in range(199):
             drawn.clear()
@@ -29,7 +35,9 @@ class FlyingBook(unittest.TestCase):
             path, x, y = drawn[0]
             # Always right under the caster, its spine at their feet.
             self.assertAlmostEqual(x, px, delta=0.51)
-            self.assertTrue(4 <= y - py <= 11, y - py)
+            # The player's last boot pixel in flight is at +3 or +4. The open page
+            # should stay immediately underneath across all three sizes.
+            self.assertAlmostEqual(y + surfaces[path], py + 5, delta=0.51)
             frames.append(path[len(BOOK):-4])
         # It grows out of the small book in hand, and shrinks back at the end.
         self.assertEqual(frames[:12], ["small"] * 6 + ["mid"] * 6)

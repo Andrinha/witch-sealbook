@@ -925,7 +925,10 @@ end
 -- circle (its symmetry: 2 for a line through a diamond, 3 for a triangle) only has poses within that
 -- part: with an odd symmetry its inverted pose is half of the part away (a triangle turned 60 degrees
 -- points the other way), with an even one it can't be inverted at all.
-function sign_pose( key, pose )
+function sign_pose( key, pose, snap )
+	-- Printed recipes give an exact angle. Use the same candidate poses as a reading of
+	-- their strokes, so a nearly sideways sign (Sourcewater's Gathering) keeps its meaning.
+	if snap then pose = math.floor( pose % ( 2 * math.pi ) / POSE_STEP + 0.5 ) * POSE_STEP end
 	local n = DICTIONARY_SIGNS[key].symmetry or 1
 	local part = 2 * math.pi / n
 	local t = ( pose + part / 2 ) % part - part / 2 -- -part/2 .. part/2

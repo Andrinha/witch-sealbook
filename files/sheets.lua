@@ -77,7 +77,7 @@ end
 function sheets_rank( grimoire )
 	local ranked, forbidden = {}, {}
 	for _, entry in ipairs( grimoire or {} ) do
-		local row = { key = entry.key, name = entry.name, element = ( entry.spell or "" ):match( "element=([%w_]+)" ) or "light",
+		local row = { key = entry.key, name = entry.name, element = spell_display_element( parse_spell_data( entry.spell ) ),
 			book = seal_book( entry ) }
 		if sheet_entry_forbidden( entry ) then
 			row.forbidden, row.tier = true, SHEET_TIERS

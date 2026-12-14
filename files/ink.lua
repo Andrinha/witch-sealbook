@@ -131,6 +131,17 @@ function ink_mix( data )
 	return shares
 end
 
+-- The page's bottle, the wheel's drop and the cast's flash show the same dye.
+-- Break ties in palette order, even across the game's separate Lua states.
+function ink_main_dye( shares )
+	local best, most = nil, 0
+	for _, ink in ipairs( INKS ) do
+		local share = shares and shares[ink.key] or 0
+		if ink.key ~= "ink" and share > most then best, most = ink, share end
+	end
+	return best, most
+end
+
 -- The dyed inks of a seal in words: "blood", "blood and golden"
 function ink_mix_text( shares )
 	local names = {}

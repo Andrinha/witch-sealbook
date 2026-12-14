@@ -11,23 +11,45 @@ local function plan_add( plan, kind, x, y )
 	plan[#plan + 1] = string.format( "%s,%d,%d", kind, math.floor( x + 0.5 ), math.floor( y + 0.5 ) )
 end
 
--- builds the plan: 'per_step' pieces every 'interval' frames; returns true once everything is built
+-- The 8 by 3 planks can be seven pixels apart along a level path, but that spacing
+-- leaves holes on slopes. Fill just those gaps in the same step as the next plank.
+local function join_planks( a, b, frames )
+	local dx, dy = b[2] - a[2], b[3] - a[3]
+	local w, h = math.abs( dx ), math.abs( dy )
+	if w <= 8 and h <= 3 and ( w < 8 or h < 3 ) then return end
+	local steps = math.ceil( math.max( w / 7, h / 3 ) )
+	for k = 1, steps - 1 do
+		local x = math.floor( a[2] + dx * k / steps + 0.5 )
+		local y = math.floor( a[3] + dy * k / steps + 0.5 )
+		solid_piece( b[1], x, y, frames )
+	end
+end
+
+-- Builds 'per_step' pieces every 'interval' frames. Returns whether the plan is complete
+-- and the last piece placed this frame. The finished structure can stand for minutes.
 local function build( e, p, age, per_step, interval )
 	local built = math.floor( p.built or 0 )
+	if p.total and built >= p.total then return true end
+	local ready = age % ( interval or 1 ) == 0
+	if p.total and not ready then return false end
 	local pieces = {}
 	for kind, x, y in effect_text( p.plan ):gmatch( "([%w_]+),(-?%d+),(-?%d+)" ) do pieces[#pieces + 1] = { kind, tonumber( x ), tonumber( y ) } end
+	-- Older saves keep only the plan and the number already built.
+	if not p.total then effect_set( e, "total", #pieces ) end
 	if built >= #pieces then return true end
-	if age % ( interval or 1 ) ~= 0 then return false end
+	if not ready then return false end
 	for i = built + 1, math.min( #pieces, built + ( per_step or 1 ) ) do
 		local q = pieces[i]
-		solid_piece( q[1], q[2], q[3], math.max( 30, p.frames - age + i * 2 ) )
+		local frames = math.max( 30, p.frames - age + i * 2 )
+		if i > 1 and q[1]:match( "_plank$" ) then join_planks( pieces[i - 1], q, frames ) end
+		solid_piece( q[1], q[2], q[3], frames )
 		local look = q[1]:match( "^(%a+)_" ) or q[1]
 		local c = effect_color( SPARK[look] or "earth", 0.5 )
 		for k = 1, 5 do fx_dot( q[2] + Random( -4, 4 ), q[3] + Random( -3, 3 ), c, Random( -20, 20 ), Random( -30, 0 ), 0.4 ) end
 		built = i
 	end
 	effect_set( e, "built", built )
-	return built >= #pieces
+	return built >= #pieces, pieces[built]
 end
 
 local done = effect_done
@@ -35,6 +57,8 @@ local done = effect_done
 local function planned( e, p, plan )
 	p.plan = table.concat( plan, ";" )
 	effect_set( e, "plan", p.plan )
+	p.total = #plan
+	effect_set( e, "total", p.total )
 	effect_sound( "grow", EntityGetTransform( e ) )
 end
 
@@ -201,20 +225,23 @@ MODES.road = function( e, p, age, x, y )
 			plan_add( plan, "ice_plank", x + dx * i * 7, y + 6 + dy * i * 7 )
 		end
 		planned( e, p, plan )
+		p.dx, p.dy = dx, dy
 		effect_set( e, "dx", dx )
 		effect_set( e, "dy", dy )
 		convert_around( e, FREEZES.from, FREEZES.to, 8, 3 )
 	end
 	if done( e, p, age ) then return end
-	local finished = build( e, p, age, 1, 2 )
-	-- the freezing front runs along the road
-	local built = math.floor( p.built or 0 )
-	local fx, fy = p.x0 + ( p.dx or 1 ) * built * 7, p.y0 + 6 + ( p.dy or 0 ) * built * 7
+	local finished, tip = build( e, p, age, 1, 2 )
+	-- Follow the new plank immediately, including the last one. p.built still holds
+	-- the previous frame's count and the pieces have been rounded to whole pixels.
+	if tip then
+		x, y = tip[2], tip[3]
+		EntitySetTransform( e, x, y )
+	end
 	if not finished then
-		EntitySetTransform( e, fx, fy )
-		for k = 1, 3 do fx_dot( fx + Random( -3, 3 ), fy + Random( -3, 2 ), fx_color( "ice", 0.7 ), Random( -15, 15 ), Random( -20, 5 ), 0.5 ) end
+		for k = 1, 3 do fx_dot( x + Random( -3, 3 ), y + Random( -3, 2 ), fx_color( "ice", 0.7 ), Random( -15, 15 ), Random( -20, 5 ), 0.5 ) end
 	elseif age % 6 == 0 then
-		local t = Random( 0, built * 7 )
+		local t = Random( 0, ( p.total or p.built or 0 ) * 7 )
 		fx_dot( p.x0 + ( p.dx or 1 ) * t, p.y0 + 4 + ( p.dy or 0 ) * t, fx_color( "ice", 0.9 ), 0, -4, 0.6 )
 	end
 end
@@ -271,8 +298,7 @@ MODES.cage = function( e, p, age, x, y )
 		planned( e, p, plan )
 		effect_set( e, "cx", cx )
 		effect_set( e, "cy", cy )
-		effect_set( e, "total", #plan )
-		p.cx, p.cy, p.total = cx, cy, #plan
+		p.cx, p.cy = cx, cy
 	end
 	if done( e, p, age ) then return end
 	local cx, cy = p.cx or x, p.cy or y
@@ -505,8 +531,9 @@ MODES.cloud = function( e, p, age, x, y )
 					p.plan = plan
 					-- the new billow pops in at once, a puff out of the gathered matter
 					solid_piece( kind, x + q[2], y + q[3], math.max( 30, p.frames - age ) )
-					p.built = n + 1
+					p.built, p.total = n + 1, n + 1
 					effect_set( e, "built", p.built )
+					effect_set( e, "total", p.total )
 					fx_burst( x + q[2], y + q[3], effect_color( p.element or "air", 0.4, 0.8 ), 10, 25, 0.5 )
 				end
 			end

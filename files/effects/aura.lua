@@ -138,9 +138,13 @@ MODES.sylph = function( e, p, age )
 		local vx, vy = ComponentGetValue2( cd, "mVelocity" )
 		if vy > 50 then ComponentSetValue2( cd, "mVelocity", vx, 50 ) end
 	end
+	-- On the ground the floor is just two pixels below the player's origin.
+	-- In flight the wind trails the outstretched boots.
+	local grounded = cd and ComponentGetValue2( cd, "is_on_ground" )
+	local feet = grounded and y or y + 5
 	for side = -1, 1, 2 do
 		local a = age * 0.35 * side
-		fx_dot( x + side * 2 + math.cos( a ) * 3, y + 5 + math.sin( a ), fx_color( "wind", 0.5, 0.8 ), 0, 6, 0.25 )
+		fx_dot( x + side * 2 + math.cos( a ) * 3, feet + math.sin( a ), fx_color( "wind", 0.5, 0.8 ), 0, grounded and 0 or 6, 0.25 )
 	end
 end
 
@@ -656,20 +660,21 @@ MODES.book = function( e, p, age )
 	hover( e, p, age, 20, function( x, y, age )
 		local grown = math.min( age, p.frames - age )
 		local frame = grown < 6 and "small" or grown < 12 and "mid" or BOOK_BEAT[math.floor( age / 7 ) % 4 + 1]
-		-- the frames are 34 x 20 with the spine on row 13: the spine lies under the caster's feet
-		local cx, cy = math.floor( x + 0.5 ), math.floor( y + 0.5 ) + ( type( frame ) == "number" and 7 or 10 )
+		-- The page surface sits five pixels below the caster. Only the mid-size sprite
+		-- has its pages meeting two rows above the center.
+		local cx, cy = math.floor( x + 0.5 ), math.floor( y + 0.5 ) + ( frame == "mid" and 7 or 5 )
 		GameCreateSpriteForXFrames( "mods/witch_notebook/files/gfx/flying_book_" .. frame .. ".png", cx, cy, true, 0, 0, 1, false )
 		if grown < 12 then
 			-- the Sign of Enlarge at work: light bursts out round the growing book
 			if age % 2 == 0 then
 				local a = Random( 0, 628 ) / 100
-				fx_dot( x + math.cos( a ) * 4, y + 10 + math.sin( a ) * 2, fx_color( "light", 0.8 ), math.cos( a ) * 50, math.sin( a ) * 25, 0.3 )
+				fx_dot( x + math.cos( a ) * 4, cy + math.sin( a ) * 2, fx_color( "light", 0.8 ), math.cos( a ) * 50, math.sin( a ) * 25, 0.3 )
 			end
 			return
 		end
 		-- the air it rides on, pushed down by each beat, and a loose page left behind
 		if age % 7 == 0 then
-			for side = -1, 1, 2 do fx_dot( x + side * Random( 6, 15 ), y + 12, fx_color( "wind", 0.8, 0.6 ), side * 12, 22, 0.35 ) end
+			for side = -1, 1, 2 do fx_dot( x + side * Random( 6, 15 ), cy + 5, fx_color( "wind", 0.8, 0.6 ), side * 12, 22, 0.35 ) end
 		end
 		if age % 45 == 0 then
 			for k = 0, 2 do fx_dot( x - 12 + k, y + 6, color_abgr_merge( 240, 230, 202, 255 ), Random( -25, -10 ), Random( -12, 4 ), 0.9, 30 ) end

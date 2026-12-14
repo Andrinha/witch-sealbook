@@ -57,6 +57,25 @@ class WaterRoseGrowth(unittest.TestCase):
     def assert_clean(self, lua):
         self.assertFalse(list(lua.eval("W.errors").values()))
 
+    def test_bud_grows_continuously_from_the_stem_even_after_reloading(self):
+        for ceiling in (None, -38):
+            with self.subTest(ceiling=ceiling):
+                lua = world(ceiling)
+                rose = cast_page(lua, "water_rose", 100, 0)
+                for _ in range(120):
+                    tip = trace(lua, rose, 1)[0]
+                    p = lua.eval("effect_params")(rose)
+                    if p.phase == 2:
+                        break
+                self.assertEqual(p.phase, 2)
+                path = [tip] + trace(lua, rose, 4)
+                lua.execute('EFFECT_MODES.rose = nil; dofile("mods/witch_notebook/files/effects/rose.lua")')
+                path += trace(lua, rose, 10)
+                drawn = [q[:2] for q in path if q[4]]
+                self.assertTrue(any(math.dist(q, (p.ax, p.ay)) < 0.6 for q in drawn))
+                self.assertLessEqual(max(math.dist(a, b) for a, b in zip(drawn, drawn[1:])), 1.6)
+                self.assert_clean(lua)
+
     def test_new_and_saved_pages_grow_a_rose_of_standing_water_from_the_ground(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy):
@@ -92,6 +111,27 @@ class WaterRoseGrowth(unittest.TestCase):
                 self.assertFalse(list(lua.eval("W.hits").values()))
                 self.assertEqual(lua.eval("W.real_fire"), 0)
                 self.assert_clean(lua)
+
+    def test_a_leaf_cut_short_by_rock_has_no_drip_point_beyond_it(self):
+        lua = world(None)
+        lua.execute('''
+            local ray = RaytraceSurfaces
+            function RaytraceSurfaces(x, y, tx, ty)
+                if x ~= tx and (x - 88) * (tx - 88) <= 0 then
+                    local h = y + (ty - y) * (88 - x) / (tx - x)
+                    if h > -7 and h < 4 then return true, 88, h end
+                end
+                return ray(x, y, tx, ty)
+            end
+        ''')
+        rose = cast_page(lua, "water_rose", 100, 0)
+        drawn = trace(lua, rose, 300)
+        p = lua.eval("effect_params")(rose)
+        self.assertEqual(p.leaves, 2)
+        self.assertIsNone(p.tip0x)
+        self.assertIsNone(p.tip0y)
+        self.assertIn((p.tip1x, p.tip1y - 2), [(x, y) for x, y, brush, _, down in drawn if down and brush == 0.7])
+        self.assert_clean(lua)
 
     def test_standing_rose_drips_real_water_from_its_petals_and_leaf_tips(self):
         lua = world(None)

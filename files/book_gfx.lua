@@ -28,7 +28,7 @@ BOOK_LOOKS = {
 		dogear = 16, number_gap = 12.5, number_y = 6,
 		name_y = 5, sheet_name_y = 12, label = { x = 9, y = 7 }, bottle = { x = 19, y = 26 }, label_gap = 7,
 		plate = { x = 38, y = 48, w = 104, h = 84 }, emblem = { x = 89.5, y = 64, r = 34 },
-		edge = { 0.86, 0.8, 0.66 },
+		edge = { 0.86, 0.8, 0.66 }, print_margin = 8, sheet_margin = 13,
 	},
 	tome = {
 		kinds = { "page", "plain", "sheet", "dark", "endpaper", "title" },
@@ -36,11 +36,11 @@ BOOK_LOOKS = {
 		dogear = 20, number_gap = 14.5, number_y = 8,
 		name_y = 15, sheet_name_y = 21, label = { x = 16, y = 15 }, bottle = { x = 27, y = 36 }, label_gap = 12,
 		plate = { x = 56, y = 60, w = 128, h = 116 }, emblem = { x = 119.5, y = 86, r = 46 },
-		edge = { 0.78, 0.7, 0.55 },
+		edge = { 0.78, 0.7, 0.55 }, print_margin = 14, sheet_margin = 17,
 	},
 	quire = {
 		kinds = { "page", "sheet", "dark", "back" },
-		ribbon = { w = 5, h = 26, x = 38, y = 2, color = { 176, 30, 40 } },
+		ribbon = { w = 5, h = 18, x = 38, y = 2, color = { 176, 30, 40 } },
 		curl = 52, -- the bottom of a leaf curling up under the mouse: its width
 		edge = { 0.86, 0.8, 0.66 },
 		side = 15, top = 38, strap = 28, -- the case around the pages: room for the straps at the sides, the tab over the lid, the straps under the pad
@@ -518,12 +518,24 @@ end
 
 ---- covers ----
 
+-- A whole number of equally spaced stitches or bands, with the same margin at either end of the spine.
+local function binding_rows( size, pitch, height )
+	local count = math.floor( size / pitch )
+	local first = math.floor( ( size - ( count - 1 ) * pitch - height ) / 2 )
+	local rows = {}
+	for i = 0, count - 1 do
+		for row = 0, height - 1 do rows[first + i * pitch + row] = row end
+	end
+	return rows
+end
+
 -- The Spellbook's cover: dark red-brown leather, a gilt rule round it with ornaments in the corners, the spine between
 -- the pages stitched with pale thread
 local function create_book_cover( def )
 	local m, size, spine = def.margin, def.page, 2 * def.gap
 	local w, h = 2 * size + spine + 2 * m, size + 2 * m
 	local spine0 = m + size
+	local stitches = binding_rows( size, 12, 8 )
 	local id = make_image( book_cover_image( def ), w, h, function( x, y )
 		local n = leather( x, y, 21 )
 		local r, g, b = 86 + n, 44 + n * 0.6, 34 + n * 0.5
@@ -543,8 +555,13 @@ local function create_book_cover( def )
 			local sx = x - spine0
 			r, g, b = r * 0.72, g * 0.7, b * 0.7
 			if sx == 0 or sx == spine - 1 then r, g, b = r * 0.6, g * 0.6, b * 0.6 end
-			if ( sx == 3 or sx == 4 ) and ( y - m ) % 12 >= 2 and ( y - m ) % 12 <= 6 and y > m + 4 and y < h - m - 4 then
-				r, g, b = 214, 196, 160
+			local stitch = stitches[y - m]
+			if stitch and ( sx == def.gap - 1 or sx == def.gap ) then
+				-- The thread catches the light on the left and disappears into the leather at both ends.
+				if stitch == 0 or stitch == 7 then return 32, 14, 11 end
+				local k = sx < def.gap and 1 or 0.79
+				if stitch == 1 or stitch == 6 then k = k * 0.88 end
+				return 218 * k, 198 * k, 153 * k
 			end
 		end
 		return r, g, b
@@ -574,6 +591,7 @@ local function create_tome_cover( def )
 	local m, size, spine = def.margin, def.page, 2 * def.gap
 	local w, h = 2 * size + spine + 2 * m, size + 2 * m
 	local spine0 = m + size
+	local bands = binding_rows( size, 44, 4 )
 	local boards = { { x0 = 0, x1 = spine0 - 1 }, { x0 = spine0 + spine, x1 = w - 1 } }
 	make_image( book_cover_image( def ), w, h, function( x, y )
 		local edge = math.min( x, y, w - 1 - x, h - 1 - y )
@@ -591,12 +609,12 @@ local function create_tome_cover( def )
 			local sx = x - spine0
 			r, g, b = r * 0.7, g * 0.68, b * 0.68
 			if sx == 0 or sx == spine - 1 then r, g, b = r * 0.55, g * 0.55, b * 0.55 end
-			local band = ( y - m ) % 44
-			if y > m + 8 and y < h - m - 8 and sx > 0 and sx < spine - 1 then
-				if band == 20 then r, g, b = r * 1.6, g * 1.55, b * 1.5
-				elseif band == 21 then r, g, b = 196, 152, 70
-				elseif band == 22 then r, g, b = r * 1.3, g * 1.25, b * 1.2
-				elseif band == 23 then r, g, b = r * 0.55, g * 0.55, b * 0.55 end
+			local band = bands[y - m]
+			if band and sx > 0 and sx < spine - 1 then
+				if band == 0 then r, g, b = r * 1.6, g * 1.55, b * 1.5
+				elseif band == 1 then r, g, b = 196, 152, 70
+				elseif band == 2 then r, g, b = 151, 105, 46
+				else r, g, b = r * 0.55, g * 0.55, b * 0.55 end
 			end
 			return r, g, b
 		end
@@ -632,16 +650,19 @@ local function create_tome_cover( def )
 		end
 		-- the clasp: a brass catch with a keyhole on the right board's edge, the strap's end on the left
 		local mid = ( h - 1 ) / 2
-		if x >= w - 10 and x <= w - 3 and math.abs( y - mid ) <= 9 then
+		local dy = math.abs( y - mid )
+		if x >= w - 10 and x <= w - 3 and dy < 9 then
 			local k = 0.9 + 0.2 * ( ( w - 3 - x ) / 7 )
 			r, g, b = 186 * k, 146 * k, 70 * k
-			if x == w - 10 or math.abs( y - mid ) == 9 then r, g, b = 110, 80, 36 end
-			if x >= w - 7 and x <= w - 6 and y >= mid - 3 and y <= mid + 1 then r, g, b = 30, 20, 14 end -- the keyhole
+			if x == w - 10 or dy > 8 then r, g, b = 110, 80, 36 end
+			-- Leave brass around the keyhole even beside a full stack of leaves.
+			if ( x >= w - 6 and x <= w - 4 and y > mid - 3 and y < mid )
+				or ( x == w - 5 and y > mid and y < mid + 3 ) then r, g, b = 30, 20, 14 end
 		end
-		if x >= 1 and x <= 8 and math.abs( y - mid ) <= 4 then
+		if x >= 1 and x <= 8 and dy < 4 then
 			r, g, b = 70, 42, 30
-			if math.abs( y - mid ) == 4 then r, g, b = 40, 24, 18 end
-			if y == mid and x % 2 == 0 then r, g, b = 150, 120, 90 end -- stitches
+			if dy > 3 then r, g, b = 40, 24, 18 end
+			if y == math.floor( mid ) and x % 2 == 0 then r, g, b = 150, 120, 90 end -- stitches
 			if x <= 3 then r, g, b = 172, 134, 62 end -- its brass tip
 		end
 		return r, g, b
@@ -657,7 +678,7 @@ function quire_case_geometry( def )
 	local cx = look.side + ( size - 1 ) / 2
 	local lid = look.top + ( size - 1 ) / 2
 	return { cx = cx, lid = lid, pad = lid + size + 2 * g, r = size / 2 + def.margin, w = size + 2 * look.side,
-		h = look.top + 2 * size + 2 * g + def.margin + look.strap, hinge = look.top + size + g }
+		h = look.top + 2 * size + 2 * g + def.margin + look.strap, hinge = lid + size / 2 + g }
 end
 
 -- Whether x, y is on the quire's tab: a neck flaring out of the lid's rim, the drop's round bottom, its pointed top
@@ -758,23 +779,26 @@ local function create_quire_case( def )
 	make_image( book_cover_image( def ), q.w, q.h, function( x, y )
 		local dl = math.sqrt( ( x - q.cx ) ^ 2 + ( y - q.lid ) ^ 2 )
 		local dp = math.sqrt( ( x - q.cx ) ^ 2 + ( y - q.pad ) ^ 2 )
-		-- the hinges: two brass knuckles across the gap
-		for _, hx in ipairs( { q.cx - 24, q.cx + 24 } ) do
-			if math.abs( x - hx ) <= 4 and math.abs( y - q.hinge ) <= 5 then
-				local k = 1.15 - 0.12 * math.abs( x - hx )
-				if math.abs( y - q.hinge ) == 5 or math.abs( x - hx ) == 4 then k = 0.55 end
-				if y == math.floor( q.hinge ) then k = 0.7 end
-				return BRASS[1] * k, BRASS[2] * k, BRASS[3] * k
-			end
+		-- The hinge lies halfway between pixel rows. A pin joins the two knuckles
+		-- where the curved rims pull apart, without pinholes through to the game.
+		local dx, dy = math.abs( x - q.cx ), math.abs( y - q.hinge )
+		local barrel = math.abs( dx - 24 )
+		if barrel < 4 and dy < 6 then
+			local k = 1.15 - 0.12 * barrel
+			if dy > 5 or barrel > 3 then k = 0.55
+			elseif dy < 1 then k = y < q.hinge and 0.62 or 0.88 end
+			return BRASS[1] * k, BRASS[2] * k, BRASS[3] * k
+		elseif dx < 20 and dy < 1 then
+			local k = y < q.hinge and 1.1 or 0.55
+			return BRASS[1] * k, BRASS[2] * k, BRASS[3] * k
 		end
 		-- the rims: brass, lit from the upper left
-		for _, c in ipairs( { { d = dl, cy = q.lid }, { d = dp, cy = q.pad } } ) do
-			if c.d <= q.r and c.d > leaf - 1 then
-				local a = math.atan2( y - c.cy, x - q.cx )
-				local lit = 1 + 0.25 * math.cos( a + 2.36 )
-				local k = ( c.d > q.r - 1 or c.d < leaf ) and 0.55 or lit * ( 0.9 + 0.15 * math.sin( ( c.d - leaf ) * 1.2 ) )
-				return BRASS[1] * k, BRASS[2] * k, BRASS[3] * k
-			end
+		local d = math.min( dl, dp )
+		if d <= q.r and d > leaf - 1 then
+			local a = math.atan2( y - ( dl < dp and q.lid or q.pad ), x - q.cx )
+			local lit = 1 + 0.25 * math.cos( a + 2.36 )
+			local k = ( d > q.r - 1 or d < leaf ) and 0.55 or lit * ( 0.9 + 0.15 * math.sin( ( d - leaf ) * 1.2 ) )
+			return BRASS[1] * k, BRASS[2] * k, BRASS[3] * k
 		end
 		-- the lid's inside: dark leather hatched in ink, darker to its rim, the gilt sigil
 		if dl <= leaf - 1 then
@@ -1011,7 +1035,8 @@ local function create_quire_curls( def )
 	end
 	make_image( QUIRE_EDGE_IMAGE, size, size, function( x, y )
 		local d = math.sqrt( ( x - ( size - 1 ) / 2 ) ^ 2 + ( y - ( size - 1 ) / 2 ) ^ 2 )
-		if d <= r - 0.5 then return 255, 255, 255 end
+		-- Transparent white keeps bilinear filtering from leaving black lines between the leaves.
+		return 255, 255, 255, d <= r - 0.5 and 255 or 0
 	end )
 end
 
@@ -1062,11 +1087,12 @@ end
 -- The game's pixel font without its shadow (data/fonts/font_pixel_noshadow.xml: GuiText's letters), a letter an image:
 -- GuiText can't be squeezed, so the text on a turning page is drawn letter by letter, each one squeezed and stretched
 -- with the paper under it
+BOOK_PAPER_FONT = "data/fonts/font_pixel_noshadow.xml"
 BOOK_GLYPHS = {}      -- code point -> { width = advance, file, w, h, ox, oy } (no file: a space)
 BOOK_WORD_SPACE = 6   -- the advance of a letter the font doesn't have
 function book_glyph_image( code ) return BOOK_GFX .. "glyph_" .. code .. ".png" end
 local function create_glyphs()
-	local xml = ModTextFileGetContent( "data/fonts/font_pixel_noshadow.xml" )
+	local xml = ModTextFileGetContent( BOOK_PAPER_FONT )
 	local texture = xml and xml:match( "<Texture>%s*(.-)%s*</Texture>" )
 	if not texture then return end
 	local font = ModImageMakeEditable( texture, 0, 0 )

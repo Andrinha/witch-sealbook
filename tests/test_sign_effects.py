@@ -215,6 +215,29 @@ class InTheWorld(unittest.TestCase):
     def no_errors(self):
         self.assertEqual([], list(self.lua.eval("W.errors").values()))
 
+    def test_asymmetric_push_survives_saving_and_casting(self):
+        g = self.lua.globals()
+        data = "element=water;form=column;tilt=0.5;push_x=0.3;push_y=-0.4"
+        spell = g.parse_spell_data(data + "&sub:" + data + "&link:" + data)
+        saved = g.parse_spell_data(g.spell_data(spell))
+        for part in (saved, saved.subs[1], saved.links[1]):
+            self.assertEqual((0.3, -0.4), (part.push_x, part.push_y))
+            self.assertIsNone(part.x)
+            self.assertIsNone(part.y)
+
+        def gravity(fields):
+            self.cast(fields)
+            shot = self.entity_with("ProjectileComponent")
+            vel = g.EntityGetFirstComponentIncludingDisabled(shot, "VelocityComponent")
+            return tuple(g.ComponentGetValue2(vel, "gravity_" + axis) for axis in "xy")
+
+        straight = gravity("element=water;form=column")
+        self.assertEqual(straight, gravity(data + ";directed=true"))
+        gx, gy = gravity(data)
+        self.assertGreater(gx, straight[0])
+        self.assertLess(gy, straight[1])
+        self.no_errors()
+
     def test_flying_watersculptures_uses_both_decorative_sigils(self):
         g = self.lua.globals()
         data = self.lua.eval('seal_page_data({ named = "flying_watersculptures", precision = 1, stability = 1 })')

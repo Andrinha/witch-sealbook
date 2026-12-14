@@ -47,7 +47,7 @@ local FIELDS_NUMBERS = { force = true, focus = true, spread = true, range = true
 local function parse_one( data )
 	local spell = { element = "", form = "column", force = 0, focus = 0, spread = 0, range = 0, lifetime = 0,
 		heavy = 0, tilt = 0, push_x = 0, push_y = 0, stability = 1, precision = 0.5, behaviors = {}, subs = {}, links = {} }
-	for key, value in ( data or "" ):gmatch( "(%w+)=([^;]*)" ) do
+	for key, value in ( data or "" ):gmatch( "([%w_]+)=([^;]*)" ) do
 		if key == "b" then
 			for name, w in value:gmatch( "(%w+):([-%d.]+)" ) do spell.behaviors[name] = tonumber( w ) end
 		elseif FIELDS_NUMBERS[key] then
@@ -112,9 +112,19 @@ local function page_spell( key )
 	if page_spells[key] == nil then
 		if not GRIMOIRE_BY_KEY then dofile_once( GRIMOIRE_FILE ) end
 		local entry = GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[key]
-		page_spells[key] = entry and parse_one( entry.spell:match( "^[^&]*" ) ) or false
+		page_spells[key] = entry and parse_spell_data( entry.spell ) or false
 	end
 	return page_spells[key] or nil
+end
+
+-- The element shown by the page, the wheel and the flash. A fixed manifestation uses the
+-- grimoire's current reading even on old sheets. Keep a substituted sigil on pages that
+-- accept one. A sword can carry its element in a smaller seal (Raincleaver).
+function spell_display_element( spell )
+	local page = spell.named and page_spell( spell.named )
+	if page and page.manifest and not spell.swapped and not GRIMOIRE_BY_KEY[spell.named].takes then spell = page end
+	if spell.manifest == "blade" then return dictionary_blade_element( spell ) end
+	return spell.element ~= "" and spell.element or "light"
 end
 
 -- How long a seal recharges after it is cast, beyond the book's own delay (frames): the more it makes, the longer. A
@@ -583,10 +593,7 @@ end
 
 -- the color of the seal's dyed ink (the largest share), for the flash and the glow, or nil
 local function ink_color( ctx, white )
-	local best, share = nil, 0
-	for key, s in pairs( ctx.ink or {} ) do
-		if s > share then best, share = INK_BY_KEY[key], s end
-	end
+	local best = ink_main_dye( ctx.ink )
 	if not best then return nil end
 	local c = best.liquid
 	white = white or 0
@@ -725,7 +732,8 @@ end
 local function seal_flash( ctx )
 	if ctx.hidden then return end
 	local strokes = ctx.strokes
-	local color = ink_color( ctx, 0.3 ) or fx_color( ctx.spell.element ~= "" and ctx.spell.element or "light", 0.35 )
+	local element = ctx.misfire and ctx.spell.element or spell_display_element( ctx.spell )
+	local color = ink_color( ctx, 0.3 ) or fx_color( element ~= "" and element or "light", 0.35 )
 	local x, y = ctx.x + ctx.aim_x * 14, ctx.y + ctx.aim_y * 14
 	local life = ( ctx.glow or 0 ) > 0 and 0.35 + 1.2 * ctx.glow or 0.35
 	if strokes and #strokes > 0 then
@@ -741,7 +749,7 @@ local function seal_flash( ctx )
 			ComponentSetValue2( light, "r", 255 ); ComponentSetValue2( light, "g", 205 ); ComponentSetValue2( light, "b", 110 )
 		end
 	else
-		fx_flash( x, y, ctx.spell.element, 60, 8 )
+		fx_flash( x, y, element, 60, 8 )
 	end
 end
 

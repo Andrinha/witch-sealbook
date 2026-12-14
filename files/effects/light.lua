@@ -71,13 +71,15 @@ end
 -- the tray is a solid body itself.
 local function lamp_wall( x, y )
 	x = math.floor( x + 0.5 )
+	local nearest = 0
 	for side = 1, -1, -2 do
 		local hit, hx = RaytraceSurfaces( x + side * 7, y, x + side * 16, y )
 		if hit and math.abs( hx - x ) >= 8 then
-			return side > 0 and math.floor( hx ) - x or math.ceil( hx ) - 1 - x
+			local offset = side > 0 and math.floor( hx ) - x or math.ceil( hx ) - 1 - x
+			if nearest == 0 or math.abs( offset ) < math.abs( nearest ) then nearest = offset end
 		end
 	end
-	return 0
+	return nearest
 end
 
 -- The manga's glow: dotted rings widening around the ball. They turn slowly in

@@ -201,11 +201,17 @@ function Curl:dot( px, py, color, alpha )
 	local x, y = self:map( px, py )
 	-- where the paper turns edge-on the dots crowd together: one this close to the last drawn adds nothing to the line
 	if self.last_x and ( x - self.last_x ) ^ 2 + ( y - self.last_y ) ^ 2 < CURL_DOT_GAP ^ 2 then return end
-	self.last_x, self.last_y = x, y
-	local c = self:shade( color, i )
-	-- the pen's dot at its own size, as on a flat page: scaled by a hair its texels no longer fall on the screen's pixels
+	-- A full round dot can stick out past the fold, showing ink from the hidden face.
+	-- Squeeze it only where it reaches the edge, along the axis of the turn.
 	local w = self.pen or 1
-	D.image( x - w, y - w, NOTEBOOK_BRUSH_IMAGE, self:zc( i ), c, alpha, w / NOTEBOOK_BRUSH_RES )
+	local a = ( self.view.vertical and y or x ) - self.view.hinge
+	local radius = math.min( w, a - self.shape.a0, self.shape.a1 - a )
+	if radius < 0.01 then return end
+	local rx, ry = radius, w
+	if self.view.vertical then rx, ry = w, radius end
+	self.last_x, self.last_y = x, y
+	D.image( x - rx, y - ry, NOTEBOOK_BRUSH_IMAGE, self:zc( i ), self:shade( color, i ), alpha,
+		rx / NOTEBOOK_BRUSH_RES, ry / NOTEBOOK_BRUSH_RES )
 end
 
 -- the size of an image a page carries

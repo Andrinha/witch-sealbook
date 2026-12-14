@@ -77,6 +77,7 @@ local FROZEN_BUTTONS = { "Fire", "Fire2", "Action", "Throw", "Interact", "Left",
 
 local gui
 local is_open = false
+local opening_age = 0 -- one fade for the whole session, including changes of book or section
 local shown_binds = {} -- keys reflected in each book's tooltip
 local cur          -- the book open, or opened last: seals holds completed pages and unfinished drafts (draft = "1");
                    -- blank is the next empty page, edit is the draft or blank page being drawn on.
@@ -102,7 +103,7 @@ notebook_button_rects = {}  -- id -> { x, y, w, h } of the panel buttons (the te
 local wiki = false          -- the book shows the wiki's grimoire (grimoire.lua) instead of the drawn seals
 local hover_entry           -- the grimoire page under the mouse: its effect is written under the book
 local hover_text            -- ... or what the page or the bottle under the mouse is
-local hover_seal            -- ... or the drawn seal under the mouse: what it does (spell_notes.lua) is written there
+local hover_seal            -- ... or the seal whose notes can be paged through under or beside the book
 local selected_ink = "ink"  -- the ink the book draws with (ink.lua INKS)
 local amounts = {}          -- how much of every ink the flasks hold
 
@@ -284,7 +285,8 @@ local function wiki_list( st )
 end
 
 local function wiki_color( entry )
-	return entry.spell:match( "element=([%w_]+)" ) or "light"
+	entry.color = entry.color or spell_display_element( parse_spell_data( entry.spell ) )
+	return entry.color
 end
 
 -- the page 'key' of the book 'st's other part: the grimoire's, or the Test Book's own
@@ -338,7 +340,8 @@ local function wiki_entry( p ) return wiki and p > 0 and wiki_list()[p] end
 local function page_kind( face )
 	if face < 0 then return "back" end
 	local text = cur.def.round and "page" or "plain"
-	if wiki then return wiki_entry( face ) and "page" or text end
+	-- A drawing guide behind a printed seal can look like another ring, especially on a reduced page.
+	if wiki then return text end
 	if cur.def.intro >= FRONT_PAGES then
 		if face == 1 then return "endpaper" end
 		if face == 2 then return "title" end
@@ -436,7 +439,7 @@ end
 local function add_seal( st, i, page, spell )
 	local kept = strokes_thin( page.strokes )
 	st.seals[i] = { spell = with_inks( spell.data or seal_page_data( spell ), ink_mix_data( ink_shares( page.strokes ) ) ),
-		name = spell.summary, quality = spell.quality, color = spell.element, strokes = kept, inks = strokes_encode_inks( kept ), sheet = "",
+		name = spell.summary, quality = spell.quality, color = spell_display_element( spell ), strokes = kept, inks = strokes_encode_inks( kept ), sheet = "",
 		tier = "", fresh = "", draft = "", starred = page.starred }
 	save_seal( st, i )
 	-- all the pages: a seal awakening on an earlier page (one edited again) keeps the pages after it
@@ -758,6 +761,7 @@ end
 local function open_notebook( key, player )
 	if not set_controls_enabled( player, false ) then return end
 	is_open = true
+	opening_age = 0
 	selected_ink = GlobalsGetValue( INK_VAR, "ink" )
 	if not INK_BY_KEY[selected_ink] then selected_ink = "ink" end
 	open_book( key )
@@ -1269,7 +1273,8 @@ local function draw_wiki_content( s, p )
 	if not entry then return end
 	if entry.test then return draw_test_content( s, entry ) end
 	local color = paper_color( wiki_color( entry ) )
-	draw_strokes( s, wiki_page_strokes( entry ), color, nil, nil, true )
+	local strokes = wiki_page_strokes( entry )
+	draw_strokes( s, strokes, color, nil, nil, true, P.print_scale( cur.def, strokes, "page" ) )
 	if cur.def.round then return end
 	local look = cur.look
 	centered_on( s, look.name_y, entry.name, color, entry.key == cur.active_wiki and 2 * look.ribbon.x - 2 or 30 )
@@ -1284,16 +1289,15 @@ local function draw_seal_content( s, i )
 	local size, look = view.size, cur.look
 	local seal = cur.seals[i]
 	local sheet = seal.sheet ~= ""
-	draw_strokes( s, seal.strokes, nil, nil, sheet and seal.inks ~= "" and seal.inks or nil, sheet, sheet and cur.def.sheet_scale )
+	local kind = sheet and page_kind( cur.def.intro + i )
+	draw_strokes( s, seal.strokes, nil, nil, sheet and seal.inks ~= "" and seal.inks or nil, sheet,
+		sheet and P.print_scale( cur.def, seal.strokes, kind ) )
 	if cur.def.round then return end
-	local dark = sheet and page_kind( cur.def.intro + i ) == "dark"
+	local dark = kind == "dark"
 	centered_on( s, sheet and look.sheet_name_y or look.name_y, seal.name, dark and { 0.22, 0.04, 0.04 } or paper_color( seal.color ),
 		i == cur.active and 2 * look.ribbon.x - 2 or ( sheet and 36 or 12 ) )
 	local mix = ink_mix( ( seal.spell:match( "^[^&]*" ) or "" ):match( "ink=([^;]*)" ) )
-	local best, share = nil, 0
-	for key, v in pairs( mix ) do
-		if v > share then best, share = INK_BY_KEY[key], v end
-	end
+	local best, share = ink_main_dye( mix )
 	if best then draw_bottle( s, size - look.bottle.x, size - look.bottle.y, best, share, 21, 0.8 ) end
 end
 
@@ -1302,7 +1306,7 @@ local function draw_leaf_back( s, p )
 	local seal = not wiki and cur.seals[p]
 	local entry = wiki_entry( p )
 	local list, grimoire, scale
-	if entry then list, grimoire = wiki_page_strokes( entry ), true
+	if entry then list, grimoire, scale = wiki_page_strokes( entry ), true, entry.test and TEST_SEAL_SCALE or nil
 	elseif seal then list, grimoire, scale = seal.strokes, seal.sheet ~= "", seal.sheet ~= "" and cur.def.sheet_scale or nil
 	elseif not wiki and editable_page( p ) then list = editable_page( p ).strokes end
 	if not list then return end
@@ -1394,7 +1398,6 @@ end
 local PART_REACH = 7                    -- page units: a part's line this close to the mouse is the one under it
 local PART_GLOW = { 0.78, 0.5, 0.08 }   -- the part under the mouse, drawn over in this
 local PART_FADED = { 0.45, 0.42, 0.38 } -- what a sign that does nothing here is told in
-local PART_BACK = { 0.95, 0.91, 0.82 }  -- the paper behind the words, so the lines under them don't show through
 -- what a part does in a seal of 'data' (its behaviors 'acts'), or nil: nothing; 'named': a wiki's seal - a part that
 -- adds nothing of its own to the spell is told by what it means
 local function part_does( sym, data, acts, named )
@@ -1458,9 +1461,14 @@ local function draw_parts( s, parts, data, px, py, frame, named )
 	if not part then return end
 	local acts = {}
 	for key in ( data:match( "b=([^;]*)" ) or "" ):gmatch( "(%w+):" ) do acts[key] = true end
-	local name
+	local name, does
 	if part.kind == "mark" then
 		name = "A sign of " .. ( type( named ) == "string" and ( named .. "'s own" ) or "this seal's own" )
+	elseif part.kind == "frame" then
+		local def = DICTIONARY_FRAMES[part.key]
+		if def then name, does = def.name, def.hint end
+	elseif part.kind == "glaive" then
+		name, does = "Glaive", "forbidden magic"
 	elseif part.kind == "sigil" then
 		local def = DICTIONARY_SIGILS[part.key] or {}
 		local element = def.element and DICTIONARY_ELEMENTS[def.element]
@@ -1470,8 +1478,11 @@ local function draw_parts( s, parts, data, px, py, frame, named )
 		name = def and ( def.name .. ( part.inverted and def.inverted and " (facing out)" or "" ) )
 	end
 	if not name then return end
-	local does = part.kind == "mark" or part_does( part, data, acts, named )
-	local lines = { part.kind == "mark" and name or ( name .. ": " .. ( does or "does nothing in this seal" ) ) }
+	does = does or part.kind == "mark" or part_does( part, data, acts, named )
+	local text = part.kind == "mark" and name or ( name .. ": " .. ( does or "does nothing in this seal" ) )
+	if part.kind == "mark" and type( named ) == "string" and D.text_width( text ) > view.size - 12 then
+		text = "Sign of " .. named
+	end
 	D.strokes( s, part.strokes, function() return PART_GLOW, 1 end, nil, 24, nil, frame )
 	local minx, miny, maxx, maxy = math.huge, math.huge, -math.huge, -math.huge
 	for _, stroke in ipairs( part.strokes ) do
@@ -1481,25 +1492,12 @@ local function draw_parts( s, parts, data, px, py, frame, named )
 		end
 	end
 	minx, maxx, miny, maxy = to + ( minx - c ) * k, to + ( maxx - c ) * k, to + ( miny - c ) * k, to + ( maxy - c ) * k
-	local size = view.size
-	-- too wide for the page: the name over what it does
-	if D.text_width( lines[1] ) > size - 6 and part.kind ~= "mark" then
-		lines = { name .. ":", does or "does nothing in this seal" }
-	end
-	local h = 11 * #lines
-	local y = maxy + 3
-	if y + h > size - 3 then y = miny - h - 1 end -- no room under it: over it
-	for i, line in ipairs( lines ) do
-		local w = D.text_width( line )
-		local x = math.max( 2, math.min( size - w - 2, ( minx + maxx - w ) / 2 ) )
-		local ly = y + 11 * ( i - 1 )
-		s:image( x - 2, ly - 1, NOTEBOOK_INK_IMAGE, 19, PART_BACK, 0.95, ( w + 4 ) / 2, 5.5 )
-		s:text( x, ly, line, does and P.TEXT_COLOR or PART_FADED, 18 )
-	end
+	P.hover_note( s, text, does and P.TEXT_COLOR or PART_FADED, ( minx + maxx ) / 2, miny, maxy, py )
 end
 -- where a grimoire's page lies on the book's page (book_pages.lua P.strokes)
-local function grimoire_frame( scale )
-	return { c = SEAL_PAGE_SIZE / 2, k = view.size / SEAL_PAGE_SIZE * ( scale or 1 ), to = view.size / 2 }
+local function grimoire_frame( entry, face )
+	local scale = P.print_scale( cur.def, wiki_page_strokes( entry ), wiki and "page" or page_kind( face ) )
+	return { c = SEAL_PAGE_SIZE / 2, k = view.size / SEAL_PAGE_SIZE * scale, to = view.size / 2 }
 end
 
 -- A face lying still: its paper and what is on it; with the mouse over it, what it is. 'still': the page lies under a
@@ -1549,7 +1547,7 @@ local function draw_page( face, pos, mx, my, still )
 		if over then
 			hover_entry = entry
 			if not entry.test then
-				draw_parts( s, wiki_parts( entry ), ( entry.spell or "" ):match( "^[^&]*" ) or "", mx - pos.x, my - pos.y, grimoire_frame(),
+				draw_parts( s, wiki_parts( entry ), ( entry.spell or "" ):match( "^[^&]*" ) or "", mx - pos.x, my - pos.y, grimoire_frame( entry, face ),
 					entry.name )
 			end
 		end
@@ -1565,7 +1563,7 @@ local function draw_page( face, pos, mx, my, still )
 			else centered_on( s, size - 19, result.text, ERROR_COLOR ) end
 		elseif BookReading.reading( editable_page( face ) ) then
 			-- it awakens, or tells what is wrong, in a moment (book_reading.lua)
-			if view.labels then paragraph( label.x, label.y, label.w, "Reading the seal...", NOTE_COLOR )
+			if view.labels then paragraph( label.x, label.y, label.w, "Reading the seal...", LIGHT_TEXT )
 			else centered_on( s, size - 19, "Reading the seal...", NOTE_COLOR ) end
 		elseif #editable_page( face ).strokes == 0 then
 			local str = "New seal"
@@ -1594,7 +1592,7 @@ local function draw_page( face, pos, mx, my, still )
 		end
 		-- with "Mark" chosen: what the marked lines under the mouse are marked as
 		if cur.marker_selected and not K.menu and not K.lasso and over_page( pos, mx, my ) then
-			K.draw_hover( s, editable_page( face ), mx - pos.x, my - pos.y, size )
+			K.draw_hover( s, editable_page( face ), mx - pos.x, my - pos.y )
 		end
 	end
 	if still or not seal or seal.draft == "1" then return end
@@ -1614,7 +1612,9 @@ local function draw_page( face, pos, mx, my, still )
 			.. ( inks and ( " Ink: " .. inks .. "." ) or "" )
 		local data = seal.spell:match( "^[^&]*" ) or ""
 		if entry then
-			draw_parts( s, wiki_parts( entry ), data, mx - pos.x, my - pos.y, grimoire_frame( cur.def.sheet_scale ), entry.name )
+			-- The quire has a separate column for a sheet's description.
+			if not view.labels then hover_seal = seal end
+			draw_parts( s, wiki_parts( entry ), data, mx - pos.x, my - pos.y, grimoire_frame( entry, face ), entry.name )
 		else
 			hover_seal = seal
 			local named = data:match( "named=([%w_]+)" )
@@ -1628,8 +1628,6 @@ local function draw_page( face, pos, mx, my, still )
 		if view.labels then D.text( label.x, row_y, "new sheet", GOLD_COLOR ) else D.centered( pos.x, size, label.y, "new sheet", GOLD_COLOR ) end
 	end
 	local text = asking and "[really tear out?]" or "[tear out]"
-	local c = asking and { 0.95, 0.4, 0.3 } or { 0.55, 0.55, 0.55 }
-	GuiColorSetForNextWidget( gui, c[1], c[2], c[3], 1 )
 	local tear_x = view.labels and label.x or pos.x + size - D.text_width( text )
 	local tear_y = view.labels and row_y + 11 or row_y
 	if seal.sheet == "" then
@@ -1643,6 +1641,8 @@ local function draw_page( face, pos, mx, my, still )
 			return
 		end
 	end
+	local c = asking and { 0.95, 0.4, 0.3 } or { 0.55, 0.55, 0.55 }
+	GuiColorSetForNextWidget( gui, c[1], c[2], c[3], 1 )
 	if D.button( BUTTON.TEAR + ( face + 1 ) % 2, tear_x, tear_y, text ) then
 		if asking then
 			tear = nil
@@ -1704,7 +1704,8 @@ local function draw_ink_panel( mx, my, clicked )
 			draw_bottle( D.SCREEN, x, y + bob, ink, math.min( 1, have / INK_FLASK ), 22, 1, false )
 			if selected then D.rect( x + 1, y + BOOK_BOTTLE_H + 1, BOOK_BOTTLE_W - 2, 1, GOLD_COLOR, 22 ) end
 			if over then
-				hover_text = ink.name .. " - " .. tostring( have ) .. " of " .. INK_FLASK .. ". " .. ink.text
+				local units = have > INK_FLASK and " total" or " of " .. INK_FLASK
+				hover_text = ink.name .. " - " .. have .. units .. ". " .. ink.text
 				if clicked then
 					selected_ink = ink.key
 					cur.eraser_selected, cur.marker_selected = false, false
@@ -2005,8 +2006,10 @@ end
 -- overflow. Wrap them with the same font used on the page and show as many lines as fit, with keys for the rest.
 local function draw_seal_notes( x, y, width, seal, beside )
 	local best
-	for _, hints in ipairs( { true, false } ) do
-		local rows = seal_rows( seal, hints )
+	-- A pasted sheet has a single description including tier and ink, with no shorter variant.
+	local sheet = seal.sheet ~= "" and { { text = hover_text, look = NOTE_LOOK.body } }
+	for _, hints in ipairs( sheet and { false } or { true, false } ) do
+		local rows = sheet or seal_rows( seal, hints )
 		for _, place in ipairs( { { x = x, y = y, w = width }, beside } ) do
 			local lines = {}
 			function lines:text( _, _, text, color ) self[#self + 1] = { text, color } end
@@ -2068,25 +2071,23 @@ local function draw_page_stacks()
 	local before = cur.def.round and ( lo - 1 ) or 2 * ( lo - 1 )
 	local after = cur.def.round and ( last_spread() - hi ) or 2 * ( last_spread() - hi )
 	local edge = cur.look.edge
-	local function stack( count, pos, dx, dy )
+	local function stack( count, pos, side )
 		local layers = math.min( 4, math.ceil( count / 3 ) )
 		for k = layers, 1, -1 do
 			local shade = 1 - 0.07 * k
 			local color = { edge[1] * shade, edge[2] * shade, edge[3] * shade }
+			local z = 36 + k * 0.1 -- the deepest, darkest leaf goes behind the ones above it
 			if cur.def.round then
-				D.image( pos.x + dx * k, pos.y + dy * k, QUIRE_EDGE_IMAGE, 36 - k * 0.1, color )
+				D.image( pos.x, pos.y + side * k, QUIRE_EDGE_IMAGE, z, color )
 			else
-				D.rect( pos.x + dx * k, pos.y + dy * k, size, size, color, 36 - k * 0.1 )
+				-- The bound edges stay in the gutter. Only the free edges fan out, inside the gilt rule.
+				local extra = k * math.min( 1, ( cur.def.margin - 4 ) / 4 )
+				D.rect( pos.x - ( side < 0 and extra or 0 ), pos.y + 0.5 * k, size + extra, size, color, z )
 			end
 		end
 	end
-	if cur.def.round then
-		stack( before, view.back, 0, -1 )
-		stack( after, view.front, 0, 1 )
-	else
-		stack( before, view.back, -1, 0.5 )
-		stack( after, view.front, 1, 0.5 )
-	end
+	stack( before, view.back, -1 )
+	stack( after, view.front, 1 )
 end
 
 -- The ribbon bookmark of an active page out of view: it lies on its page inside the closed pages as it lay on view, its
@@ -2220,6 +2221,23 @@ function M.draw_header( carried, clicked )
 	return switch
 end
 
+-- Keep related controls together when the turn buttons leave room for only half the hint.
+local function control_hints()
+	local close = book_open_key_hint() .. " - close"
+	if wiki then
+		return { ( full_grimoire() or cur.def.test ) and "LMB on a page - make it active" or "Study and redraw the seals", close }
+	elseif cur.eraser_selected then
+		return { "LMB - erase", "click an ink to draw", close }
+	elseif cur.marker_selected then
+		return { "LMB - circle a sign to name it", "click an ink to draw", close }
+	elseif book_compass_held() then
+		return { "Drag out to set the compass", "then draw along its circle" }
+	elseif book_line_held() then
+		return { "Press where the line begins", "drag to where it ends" }
+	end
+	return { "LMB - draw, RMB - erase", book_compass_key_name() .. " - compass", book_line_key_name() .. " - line", close }
+end
+
 -- 'menu_click': the click closed the Mark menu (book_marks.lua) - an ink under it is picked still
 local function draw_book( mx, my, clicked, switch, menu_click )
 	local size = view.size
@@ -2228,6 +2246,8 @@ local function draw_book( mx, my, clicked, switch, menu_click )
 	if cur.def.test then top = math.min( top, draw_test_head( view.head.x, view.head.y, view.head.w ) ) end
 
 	-- the cover (the quire's case, its strap swinging under it) and the pages' edges
+	opening_age = opening_age + 1
+	D.backdrop( view.screen_w, view.screen_h, D.open_fade( opening_age ) )
 	D.image( view.cover.x, view.cover.y, book_cover_image( cur.def ), 45 )
 	if cur.def.round then
 		if #flips > 0 and not strap_flipping then QuireStrap.jolt( 0.8, -1.2 ) end
@@ -2276,7 +2296,12 @@ local function draw_book( mx, my, clicked, switch, menu_click )
 	local turn_back, turn_on = book_turn_keys()
 	local back_name, on_name = book_key_name( turn_back ), book_key_name( turn_on )
 	local back_label, on_label = "< [" .. back_name .. "]", "[" .. on_name .. "] >"
-	if cur.def.round then back_label, on_label = "[" .. back_name .. "] Flip down", "[" .. on_name .. "] Flip up" end
+	if cur.def.round then
+		back_label, on_label = "[" .. back_name .. "] Flip down", "[" .. on_name .. "] Flip up"
+		if D.text_width( back_label ) + 12 + D.text_width( on_label ) > foot.w then
+			back_label, on_label = "[" .. back_name .. "] Down", "[" .. on_name .. "] Up"
+		end
+	end
 	if foot.grouped then D.text( foot.x, foot.y - 12, "Pages", GREY ) end
 	GuiColorSetForNextWidget( gui, GREY[1], GREY[2], GREY[3], can_back and 1 or 0.35 )
 	if D.button( BUTTON.BACK, foot.x, foot.y, back_label ) and can_back then turn_pages( -1 ) end
@@ -2284,23 +2309,37 @@ local function draw_book( mx, my, clicked, switch, menu_click )
 	local on_x = foot.grouped and foot.x + D.text_width( back_label ) + 12
 		or foot.x + foot.w - D.text_width( on_label )
 	if D.button( BUTTON.ON, on_x, foot.y, on_label ) and can_on then turn_pages( 1 ) end
-	local open_hint = book_open_key_hint()
-	local hint = wiki and ( ( full_grimoire() or cur.def.test ) and "LMB on a page - make it active, " .. open_hint .. " - close"
-		or "Study and redraw the seals, " .. open_hint .. " - close" )
-		or not cur.eraser_selected and not cur.marker_selected and book_compass_held()
-			and "Compass: drag out from the middle to set it, then draw along its circle"
-		or not cur.eraser_selected and not cur.marker_selected and book_line_held()
-			and "Straight line: press where it begins, drag to where it ends"
-		or ( ( cur.eraser_selected and "LMB - erase, click an ink to draw"
-			or cur.marker_selected and "LMB - circle a sign to name it, click an ink to draw"
-			or "LMB - draw, RMB - erase, " .. book_compass_key_name() .. " - compass, " .. book_line_key_name() .. " - line" ) .. ", " .. open_hint .. " - close" )
+	local hints = control_hints()
 	local y = foot.y + 12
 	if foot.row then
 		-- A remapped key can be much wider than A or D.
+		local hint = table.concat( hints, ", " )
 		local margin = math.max( D.text_width( back_label ), D.text_width( on_label ) ) + 8
-		D.centered( foot.x, foot.w, foot.y, hint, nil, 2 * margin )
+		if wiki and D.text_width( hint ) > foot.w - 2 * margin then
+			-- The rows below belong to section buttons and the hovered seal's description.
+			hint = ( ( full_grimoire() or cur.def.test ) and "LMB - activate page" or "Study and copy seals" ) .. ", " .. hints[2]
+		end
+		if D.text_width( hint ) <= foot.w - 2 * margin then
+			D.centered( foot.x, foot.w, foot.y, hint, nil, 2 * margin )
+		else
+			D.centered( foot.x, foot.w, foot.y, hints[1], nil, 2 * margin )
+			D.centered( foot.x, foot.w, y, table.concat( hints, ", ", 2 ) )
+			y = y + 11
+		end
 	else
-		y = paragraph( foot.x, y, foot.w, hint, GREY ) + 2
+		-- A key and its action should always share a line in the quire's narrow column.
+		local line = hints[1]
+		for i = 2, #hints do
+			local next_line = line .. ", " .. hints[i]
+			if D.text_width( next_line ) > foot.w then
+				D.text( foot.x, y, line, GREY )
+				y, line = y + 10, hints[i]
+			else
+				line = next_line
+			end
+		end
+		D.text( foot.x, y, line, GREY )
+		y = y + 12
 	end
 	local bottom
 	if wiki then
@@ -2515,6 +2554,9 @@ function witch_notebook_frame()
 
 	local sw, sh = GuiGetScreenDimensions( gui )
 	if M.calibrating then
+		BookDraw.begin( gui )
+		BookDraw.set_scale( 1 )
+		BookDraw.backdrop( sw, sh, 1 )
 		local ended = M.calibrate( gui, sw, sh )
 		if ended == "done" then
 			wait_release = true -- the click on the cross doesn't start a line on the page

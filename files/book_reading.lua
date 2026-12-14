@@ -123,7 +123,7 @@ local function read_lines( job )
 		local tree = seal or parse_seal( strokes )
 		local entry = spell.named and GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[spell.named]
 		if tree then out.parts = entry and seal_parts( strokes, tree, entry ) or tree.symbols end
-		out.tree, out.state = tree, awaken_new( strokes, tree, spell.element )
+		out.tree, out.state = tree, awaken_new( strokes, tree, spell_display_element( spell ) )
 	elseif seal and seal.doubt then
 		-- failed on one symbol the witch could mark: the two readings it looks most like, as "Mark" offers them
 		out.doubt = seal_mark_readings( strokes, seal.doubt, DOUBT_READINGS )

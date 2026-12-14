@@ -57,36 +57,52 @@ local function hold( e, p, age, release )
 	return id
 end
 
+-- Draw around the held body without moving its saved anchor. Re-read the box so
+-- that a simultaneous Reduction and its expiry change the wrap along with it.
+local function binding_frame( id, p )
+	local ox, oy, w, h = creature_box( id )
+	return p.hx + ( ox or 0 ), p.hy + ( oy or -5 ), math.max( 2, math.min( 16, w or 5 ) ), math.max( 3, math.min( 18, h or 8 ) )
+end
+
 local function ribbon( e, p, age )
 	local id = hold( e, p, age, function( id, p )
 		-- the ribbon unwinds and flies off
 		local c = fx_color( "light", 0.9 )
+		local cx, cy, w, h = binding_frame( id, p )
 		for i = 1, 24 do
 			local a = i / 24 * 2 * math.pi
-			fx_dot( p.hx + math.cos( a ) * 6, p.hy - 5 + math.sin( a ) * 8, c, math.cos( a ) * 40, math.sin( a ) * 40 - 20, 0.6, 40 )
+			fx_dot( cx + math.cos( a ) * ( w + 1 ), cy + math.sin( a ) * h, c, math.cos( a ) * 40, math.sin( a ) * 40 - 20, 0.6, 40 )
 		end
 	end )
 	if not id then return end
 	-- a white ribbon wound round and round, slowly turning; it tightens in the first frames
-	local c = fx_color( "light", 0.92 )
+	local cx, cy, w, h = binding_frame( id, p )
+	local c, back = fx_color( "light", 0.92 ), color_abgr_merge( 160, 174, 202, 145 )
 	local tight = math.min( 1, age / 20 )
-	local r = 12 - 5 * tight
-	for i = 0, 17 do
-		local t = i / 17
+	local r = w + 2 + 5 * ( 1 - tight )
+	local steps = math.min( 144, math.ceil( 4 * math.pi * r + 2 * h ) )
+	local tx, ty
+	for i = 0, steps do
+		local t = i / steps
 		local a = age * 0.08 + t * 4 * math.pi
 		local depth = math.sin( a )
-		if depth > -0.3 or i % 3 == 0 then
-			fx_dot( p.hx + math.cos( a ) * r, p.hy + 3 - t * 16 + depth * 1.5, c, 0, 0, 0.05 )
+		tx, ty = cx + math.cos( a ) * r, cy + ( 1 - 2 * t ) * h + depth * math.min( 1.5, h / 4 )
+		-- Behind the creature only the two edges of the coil can be seen.
+		if depth >= 0 or i % 2 == 0 then
+			fx_dot( tx, ty, depth >= 0 and c or back, 0, 0, 0.03, 0, depth >= 0 )
 		end
 	end
-	-- the pennant's tail flutters
-	if age % 3 == 0 then fx_dot( p.hx + 8 + math.sin( age * 0.3 ) * 2, p.hy - 12, c, 10, -4, 0.4 ) end
+	-- The loose end flutters from the last coil.
+	for i = 1, 7 do
+		local wave = math.sin( age * 0.22 - i * 0.6 ) * i * 0.2
+		fx_dot( tx + i, ty - i * 0.45 + wave, c, 0, 0, 0.03 )
+	end
 end
 
 local function clock( e, p, age )
 	local id = hold( e, p, age )
 	if not id then return end
-	local cx, cy = p.hx, p.hy - 5
+	local cx, cy = binding_frame( id, p )
 	local c = fx_color( "air", 0.6, 0.9 )
 	if age % 2 == 0 then
 		for i = 0, 11 do
@@ -104,22 +120,25 @@ end
 
 local function wax( e, p, age )
 	local id = hold( e, p, age, function( id, p )
-		for i = 1, 18 do fx_dot( p.hx + Random( -5, 5 ), p.hy - Random( 0, 12 ), fx_color( "plasma", 0, 1 ), Random( -30, 30 ), Random( -40, 0 ), 0.7, 80 ) end
+		local cx, cy = binding_frame( id, p )
+		for i = 1, 18 do fx_dot( cx + Random( -5, 5 ), cy - Random( -6, 6 ), fx_color( "plasma", 0, 1 ), Random( -30, 30 ), Random( -40, 0 ), 0.7, 80 ) end
 	end )
 	if not id then return end
 	-- blobs of red sealing wax over it, the same every frame, and the seal pressed in the middle
+	local cx, cy, w, h = binding_frame( id, p )
 	SetRandomSeed( id, 77 )
 	local red = color_abgr_merge( 170, 25, 35, 255 )
 	local dark = color_abgr_merge( 110, 10, 20, 255 )
 	for i = 1, 14 do
-		local bx, by = p.hx + Random( -5, 5 ), p.hy + 2 - Random( 0, 14 )
+		local bx = cx + Random( -5, 5 ) * math.min( 1, w / 5 )
+		local by = cy - Random( -7, 7 ) * math.min( 1, h / 7 )
 		fx_dot( bx, by, i % 3 == 0 and dark or red, 0, 0, 0.04 )
 	end
 	SetRandomSeed( age, id )
 	local gold = color_abgr_merge( 255, 210, 110, 255 )
 	for i = 0, 7 do
 		local a = i / 8 * 2 * math.pi + age * 0.02
-		fx_dot( p.hx + math.cos( a ) * 3, p.hy - 6 + math.sin( a ) * 3, gold, 0, 0, 0.04 )
+		fx_dot( cx + math.cos( a ) * 3, cy + math.sin( a ) * 3, gold, 0, 0, 0.04 )
 	end
 end
 
@@ -159,12 +178,15 @@ local function water( e, p, age )
 			fx_material( "water", p.hx, p.hy - 5, 70, 9, 0, 20 )
 		end )
 		if not id then return end
+		local bx, by, w, h = binding_frame( id, p )
+		local radius = math.max( 11, math.sqrt( w * w + h * h ) + 1 )
+		local count = math.ceil( radius * 16 / 11 )
 		local c = fx_color( "water", 0.2, 0.8 )
-		for i = 0, 15 do
-			local a = i / 16 * 2 * math.pi + age * 0.03
-			fx_dot( cx + math.cos( a ) * 11, cy + math.sin( a ) * 11, c, 0, 0, 0.05 )
+		for i = 0, count - 1 do
+			local a = i / count * 2 * math.pi + age * 0.03
+			fx_dot( bx + math.cos( a ) * radius, by + math.sin( a ) * radius, c, 0, 0, 0.05 )
 		end
-		if age % 4 == 0 then fx_dot( cx + Random( -7, 7 ), cy + 8, fx_color( "water", 0.8 ), 0, -35, 0.4 ) end -- bubbles
+		if age % 4 == 0 then fx_dot( bx + Random( -7, 7 ), by + radius - 3, fx_color( "water", 0.8 ), 0, -35, 0.4 ) end -- bubbles
 	end
 	if age % 20 == 0 then
 		give_effect( id, MISC .. "effect_apply_wet.xml" )
@@ -175,11 +197,12 @@ end
 local function sand( e, p, age )
 	local id = hold( e, p, age, function( id, p ) fx_material( "sand", p.hx, p.hy - 4, 40, 7 ) end )
 	if not id then return end
+	local cx, cy, w, h = binding_frame( id, p )
 	local c = fx_color( "sand", 0.1 )
 	for i = 1, 5 do
 		local t = Random( 0, 1000 ) / 1000
 		local a = age * 0.25 + t * 9
-		fx_dot( p.hx + math.cos( a ) * ( 10 - 4 * t ), p.hy + 3 - t * 18, c, 0, -10, 0.2 )
+		fx_dot( cx + math.cos( a ) * ( w + 5 - 4 * t ), cy + ( 1 - 2 * t ) * ( h + 1 ), c, 0, -10, 0.2 )
 	end
 end
 

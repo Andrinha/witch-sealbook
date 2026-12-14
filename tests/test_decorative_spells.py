@@ -1,4 +1,5 @@
 """Ornamental seals: handwriting, element combinations, harmless light and saved stags."""
+import math
 import random
 import unittest
 
@@ -26,6 +27,47 @@ def cast_shape(lua, shape, element="light", behaviors=""):
 
 
 class DecorativeSpells(unittest.TestCase):
+    def test_swimming_left_mirrors_the_face_instead_of_rolling_it_over(self):
+        lua = world_runtime()
+        lua.execute('dofile_once("mods/witch_notebook/files/effects/mover.lua")')
+        g = lua.globals()
+
+        def lines(shape, angle):
+            points = []
+            g.fx_line = lambda x, y, u, v, *_: points.extend([(x, y), (u, v)])
+            if shape == "fish":
+                g.sculpture_fish(0, 0, 1, angle, 10, "water", 1)
+            else:
+                g.sculpture_dragon_head(0, 0, 1, angle, "water", 1, None, 10)
+            return points
+
+        for shape in ("fish", "dragon"):
+            for pitch in (0, 0.4, -0.5):
+                with self.subTest(shape=shape, pitch=pitch):
+                    right = lines(shape, pitch)
+                    left = lines(shape, math.atan2(math.sin(pitch), -math.cos(pitch)))
+                    self.assertTrue(right)
+                    self.assertEqual(len(right), len(left))
+                    for (x, y), (mx, my) in zip(right, left):
+                        self.assertAlmostEqual(-x, mx)
+                        self.assertAlmostEqual(y, my)
+
+    def test_fish_guidance_leads_with_the_wide_head_in_every_direction(self):
+        lua = world_runtime()
+        lua.execute('dofile_once("mods/witch_notebook/files/effects/mover.lua"); Random = function() return 0 end')
+        g = lua.globals()
+        for dx, dy in ((1, 0), (-1, 0), (0, -1), (0.6, 0.8), (-0.6, -0.8)):
+            with self.subTest(dx=dx, dy=dy):
+                points = []
+                g.fx_dot = lambda x, y, *_: points.append((x, y))
+                p = lua.table_from(dict(tx=80*dx, ty=80*dy, frames=60, shape="fish", element="water", owner=g.PLAYER))
+                e = g.effect_spawn("mover", "dart", 0, 0, p)
+                g.EFFECT_MODES.mover.dart(e, p, 0, 0, 0)
+                cx, cy = g.EntityGetTransform(e)[:2]
+                local = [((x-cx)*dx + (y-cy)*dy, (y-cy)*dx - (x-cx)*dy) for x, y in points]
+                self.assertGreater(max(abs(v) for u, v in local if u > 1),
+                                   max(abs(v) for u, v in local if u < -1))
+
     def test_creatures_are_read_whole_with_detached_parts_and_an_element(self):
         lua = Generator.lua_runtime()
         for shape in SHAPES:
