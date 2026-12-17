@@ -591,11 +591,14 @@ end
 -- witch_notebook_line_on_seal); with "Mark" or the eraser chosen it is opened, the lasso or erasing begun with the same
 -- click
 local function choose_seal( i )
+	-- A press on a pasted sheet belongs to it until release, even if dragged onto a draft.
+	local sheet = cur.seals[i].sheet ~= ""
+	if sheet then wait_release = true end
 	if cur.marker_selected then open_seal( i, true )
 	elseif cur.eraser_selected then open_seal( i )
 	else
 		choose_page( cur, i )
-		cur.line_on = { i = i, x = press_at[1], y = press_at[2] }
+		if not sheet then cur.line_on = { i = i, x = press_at[1], y = press_at[2] } end
 	end
 end
 
@@ -759,7 +762,7 @@ local function open_book( key )
 end
 
 local function open_notebook( key, player )
-	if not set_controls_enabled( player, false ) then return end
+	if GameIsInventoryOpen() or not set_controls_enabled( player, false ) then return end
 	is_open = true
 	opening_age = 0
 	selected_ink = GlobalsGetValue( INK_VAR, "ink" )
@@ -1172,6 +1175,7 @@ function witch_notebook_line_on_seal( mx, my )
 		for _, face in ipairs( { back, front } ) do
 			local seal = face > cur.def.intro and cur.seals[face - cur.def.intro]
 			if seal and seal.draft ~= "1" and over_page( face == back and view.back or view.front, mx, my ) then
+				if seal.sheet ~= "" then wait_release = true return end
 				cur.line_on = { i = face - cur.def.intro, x = mx, y = my, erase = true }
 			end
 		end
@@ -1404,18 +1408,19 @@ local function part_does( sym, data, acts, named )
 	if sym.kind == "sigil" then
 		local def = DICTIONARY_SIGILS[sym.key] or {}
 		if def.self then return def.hint or "on the witch herself" end
-		if def.manifest or def.shape then return def.hint or "its own way" end
+		if def.manifest or def.shape or def.behavior then return def.hint or "its own way" end
 		return "the element"
 	end
 	local def = DICTIONARY_SIGNS[sym.key]
 	if not def then return nil end
 	local way = sym.inverted and def.invertible ~= false and def.inverted or def
-	if way.behavior == "still" and data:find( "form=field", 1, true ) then return "holds the wave round you: a field" end
-	if way.form then return way == def and def.hint or DICTIONARY_FORMS[way.form] end
+	local carrier, own = seal_page_carrier( data )
+	if way.behavior == "still" and not own and data:find( "form=field", 1, true ) then return "holds a wave as a field" end
+	if way.form then return way.hint or DICTIONARY_FORMS[way.form] end
 	if way.condense then return way.condense > 0 and "compresses the element" or "loosens the element" end
 	if way.behavior == "regions" then return def.hint end
 	local b = way.behavior and acts[way.behavior] and DICTIONARY_BEHAVIOR[way.behavior]
-	if b then return b.text or def.hint end
+	if b then return dictionary_behavior_text( b, carrier, own ) or def.hint end
 	if named then
 		local meant = way.behavior and DICTIONARY_BEHAVIOR[way.behavior]
 		return meant and meant.text or def.hint
@@ -1963,6 +1968,7 @@ end
 -- Beside each page: what its seal does (test_book.lua TestBook.notes): what appears and its numbers, each sign and what
 -- shows it, what the sign changed, what the seal is drawn of
 local NOTE_LOOK = { head = { GOLD_COLOR, 0 }, body = { LIGHT_TEXT, 0 }, sign = { { 0.75, 0.88, 1 }, 4 }, test = { GREY, 0 },
+	warning = { { 1, 0.56, 0.4 }, 2 },
 	diff = { { 0.98, 0.78, 0.5 }, 4 }, drawn = { GREY, 4 }, ink = { { 0.85, 0.75, 1 }, 4 }, resonance = { { 1, 0.62, 0.92 }, 2 } }
 local NOTES_WIDTH = 210 -- at most
 
@@ -1980,7 +1986,7 @@ end
 -- each sign ('hints': with what shows it), the inks, the seals cast with it
 local function seal_rows( seal, hints )
 	if seal.notes_of ~= seal.spell then
-		seal.notes, seal.notes_of, seal.note_page = spell_notes( seal.spell ), seal.spell, nil
+		seal.notes, seal.notes_of, seal.note_page = spell_notes( seal.spell, nil, cur.def ), seal.spell, nil
 	end
 	local what, rows = {}, {}
 	for _, line in ipairs( seal.notes ) do
@@ -2663,7 +2669,7 @@ function witch_notebook_frame()
 
 	-- Any unfinished page can take more ink. Select it when drawing or erasing on that face (the compass or a straight
 	-- line at work keeps its page, the mouse may go anywhere round it).
-	if not wiki and not turning() and not is_drawing and not BookMarks.lasso and not BookMarks.menu and not BookCompass.gesture
+	if not wiki and not wait_release and not turning() and not is_drawing and not BookMarks.lasso and not BookMarks.menu and not BookCompass.gesture
 		and not BookLine.gesture then
 		if InputIsMouseButtonDown( MOUSE_LEFT ) or InputIsMouseButtonDown( MOUSE_RIGHT ) then
 			if editable_page( back ) and drawable( mx - view.back.x, my - view.back.y ) then select_edit_page( back )

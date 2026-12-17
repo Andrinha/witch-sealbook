@@ -457,6 +457,14 @@ function seal_page_title( entry, element )
 	return entry.name .. " (" .. DICTIONARY_ELEMENTS[element].name .. ")"
 end
 
+-- What carries the main seal of a written page, without the seals inside it.
+function seal_page_carrier( data )
+	local page = ( data or "" ):match( "^[^&]*" )
+	local element = page:match( "element=([%w_]+)" ) or ""
+	local effect = dictionary_effect( element, page:match( "form=(%w+)" ) or "burst", page:find( "floats=true", 1, true ) and true or nil )
+	return effect and effect.carrier or "field", page:match( "manifest=([%w_]+)" ) or page:match( "shape=(%w+)" ), element
+end
+
 -- The spell in words: the wiki's name, if it is one of its seals, or what it does
 local function blade_sign_summary( b, weight )
 	if b.key == "thrust" or b.key == "spin" or b.key == "whirl" then return nil end
@@ -470,13 +478,14 @@ function spell_summary( spell, carrier )
 		-- and what the signs drawn on top of it add
 		local parts = { seal_page_title( entry, spell.swapped ) }
 		local sword = entry.key == "raincleaver"
+		local carried, own = seal_page_carrier( entry.spell )
 		local extras = spell.extras or {}
 		if sword and ( extras.thrust or extras.spin or extras.whirl ) then
 			parts[#parts + 1] = dictionary_blade_stroke( extras )
 		end
 		for _, b in ipairs( DICTIONARY_BEHAVIORS ) do
 			if extras[b.key] then
-				local text = b.text
+				local text = dictionary_behavior_text( b, carried, entry.manifest or own )
 				if sword then text = blade_sign_summary( b, extras[b.key] ) end
 				if text then parts[#parts + 1] = text end
 			end
@@ -497,7 +506,7 @@ function spell_summary( spell, carrier )
 	local resonance = spell.resonance and RESONANCE_BY_KEY[spell.resonance]
 	if resonance then parts[#parts + 1] = resonance_title( resonance, spell.element ) .. " (" .. resonance.text .. ")" end
 	for _, b in ipairs( DICTIONARY_BEHAVIORS ) do
-		local text = b["text_" .. carrier] or b.text
+		local text = dictionary_behavior_text( b, carrier, spell.manifest or spell.shape )
 		local w = spell.behaviors[b.key]
 		if w and spell.manifest == "blade" then text = blade_sign_summary( b, w ) end
 		if resonance and w and ( resonance.consumed[b.key] or not dictionary_behavior_works( b.key, carrier ) ) then w = nil end
@@ -518,10 +527,8 @@ end
 local EXTRA_SURE = 0.7
 function extra_behaviors( seal, entry )
 	-- what the page's spell is carried by, or its own way of manifesting: only the signs that work on it count
-	local page = ( entry.spell or "" ):match( "^[^&]*" )
-	local element = page:match( "element=([%w_]+)" ) or ""
-	local carried = dictionary_effect( element, page:match( "form=(%w+)" ) or "burst", page:find( "floats=true", 1, true ) and true or nil )
-	local carrier, own = carried and carried.carrier or "field", entry.manifest or page:match( "manifest=([%w_]+)" ) or page:match( "shape=(%w+)" )
+	local carrier, own, element = seal_page_carrier( entry.spell )
+	own = entry.manifest or own
 	local want = {}
 	for _, signature in ipairs( { entry.symbols or "", entry.recipe or "" } ) do
 		for k, n in signature:gmatch( "([%w_:]+)=(%d+)" ) do want[k] = math.max( want[k] or 0, tonumber( n ) ) end

@@ -14,7 +14,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import player_signs as ps  # noqa: E402
 import run_tests as R  # noqa: E402
-from harness import MOD, load_mod, load_reader  # noqa: E402
+from harness import load_mod, load_reader, read_mod_file  # noqa: E402
 
 MARK_BUTTON = 900097  # notebook.lua BUTTON.MARK
 ERASE_BUTTON = 900009  # BUTTON.ERASER
@@ -208,7 +208,7 @@ def click_ink(G, view):
 class MarkInTheBook(unittest.TestCase):
     def test_circle_pick_and_close_the_ring(self):
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -254,7 +254,7 @@ class MarkInTheBook(unittest.TestCase):
         # a seal that awoke misread: "Mark" opens nothing itself, a click with it on the seal opens it again to mark its
         # lines - the lasso begins with that click; the pick awakens it again
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -281,7 +281,7 @@ class MarkInTheBook(unittest.TestCase):
         # "Mark" opens the active seal; nothing is marked (Cancel), an ink is chosen: it stays open to be drawn on; the
         # book put away, it is awake and active as before. One marked and left unawakened stays a draft.
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -336,7 +336,7 @@ class MarkInTheBook(unittest.TestCase):
         # an ink or Erase chosen opens nothing; with the eraser a press on the drawn seal opens it as [edit] does, the
         # press erasing on it at once. Opened and left as it was, the book put away, it is awake and active again.
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -375,7 +375,7 @@ class MarkInTheBook(unittest.TestCase):
         # RMB clicked on a drawn seal leaves it be; held and drawn along a line of it, the seal opens and the line is
         # erased from where it was pressed; let go, it is read again and awakens as what is left
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -404,7 +404,7 @@ class MarkInTheBook(unittest.TestCase):
         # with the pen a click on a drawn seal chooses it and leaves it be; a line drawn on from it opens it as [edit]
         # does, the line begun where it was pressed
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)
@@ -432,7 +432,7 @@ class MarkInTheBook(unittest.TestCase):
 
     def test_marked_lines_shown_again_and_unmarked(self):
         lua = load_mod()
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
         lua.execute(R.CARRY_ALL)
         G = lua.globals()
         R.open_book(G)

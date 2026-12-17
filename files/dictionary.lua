@@ -163,7 +163,7 @@ DICTIONARY_SIGNS = {
 		name = "Levitation", hint = "floats", type = "directional", form = "levitation", behavior = "float",
 		force = 0.12, focus = 0.02, spread = 0.08, range = 0.18, lifetime = 0.28,
 		-- inverted levitation cancels levitation: the effect grows heavy
-		inverted = { form = "levitation", vote = -1, heavy = 1 },
+		inverted = { form = "levitation", vote = -1, heavy = 1, hint = "opposes lift" },
 	},
 	convergence = {
 		name = "Convergence", hint = "compresses", type = "semi", symmetry = 3, condense = 1,
@@ -205,7 +205,7 @@ DICTIONARY_SIGNS = {
 	entwine = { name = "Entwining", hint = "binds", type = "none", symmetry = 2, behavior = "bind", lifetime = 0.05 },
 	detection = { name = "Detection", hint = "seeks enemies", type = "none", invertible = false, behavior = "sense", focus = 0.1, range = 0.05 },
 	partition = { name = "Partition", hint = "bounds", type = "none", invertible = false, behavior = "bound", focus = 0.1, lifetime = 0.15 },
-	refuse = { name = "Refuse", hint = "gathers filth", type = "none", invertible = false, behavior = "refuse" },
+	refuse = { name = "Refuse", hint = "clears filth", type = "none", invertible = false, behavior = "refuse" },
 	solidify = { name = "Solidification", hint = "hardens", type = "none", symmetry = 2, behavior = "solid", lifetime = 0.1 },
 	binding = { name = "Binding", hint = "holds", type = "semi", behavior = "hold", lifetime = 0.15,
 		inverted = { behavior = "hold", lifetime = 0.15 } },
@@ -258,7 +258,7 @@ DICTIONARY_FRAMES = {
 MANIFEST_NAMES = {
 	warmth = "warmth around", phantasm = "cold flame", snowfend = "warm dome", lamp = "lamp on a wall bracket",
 	glowpath = "stones light underfoot", beacon_pillar = "pillar of light", tracer = "threads between linked items", tracking = "marks to treasures",
-	floatglow = "flying lantern", light_beam = "upward beam of light", light_bird = "bird of light", light_leech = "decorative light leech",
+	floatglow = "flying lantern", light_beam = "aimed beam of light", light_bird = "bird of light", light_leech = "decorative light leech",
 	beacon = "guiding mark", bloom = "flowers", carousel = "carousel of lights", amplify = "strengthens seals",
 	dragon_water = "water dragon", dragon_steam = "steam dragon", water_pour = "water pours from the book", water_rose = "growing rose of water", purify = "purifies foul liquid", integration = "sand sets into stone", geyser = "geyser underfoot", wave_ride = "wave carries",
 	disc = "water disc", whirlpool = "whirlpool", water_cage = "water cage", vapor = "ball of clean water",
@@ -434,6 +434,25 @@ function dictionary_behavior_works( key, carrier, manifest )
 	return b ~= nil and b.carriers[carrier] == true
 end
 
+-- A drawn sign, its short summary and its hover label refer to the same magic.
+function dictionary_behavior_text( b, carrier, own )
+	if own then
+		if dictionary_behavior_works( b.key, carrier, own ) then
+			if b.key == "still" then return "lasts longer" end
+			if b.key == "pierce" then
+				if own == "blade" then return "piercing bolts" end
+				return own == "carousel" and "more lights" or "more sculptures"
+			end
+		end
+		return b.text
+	end
+	return b["text_" .. carrier] or b.text
+end
+
+function dictionary_extra_lights( pierce )
+	return 2 * math.min( 4, math.floor( pierce or 0 ) )
+end
+
 -- The carriers' own numbers before a seal tunes them (carriers.lua builds them, spell_notes.lua tells them): a shot's
 -- and an orb's life (frames), a field's radius, life, damage (a share of its element's main damage) and how often it
 -- strikes (frames); a splash's drops: their life, the share of a shot's damage each deals, the share of the seal's
@@ -511,6 +530,18 @@ DICTIONARY_LOOKS = {
 	ball_lightning = { spark = "spark_electric", damage = { electricity = 0.9 }, status = EFFECT .. "effect_electricity.xml", explode = 12,
 	           speed = 260, gravity = 0 },
 }
+
+-- A projectile carries all its damage types. Fields and waves have a single hit type.
+-- Use the strongest component for that hit, breaking ties independently of Lua's table order.
+DICTIONARY_DAMAGE_TYPES = { fire = "DAMAGE_FIRE", ice = "DAMAGE_ICE", projectile = "DAMAGE_PROJECTILE", slice = "DAMAGE_SLICE",
+	explosion = "DAMAGE_EXPLOSION", electricity = "DAMAGE_ELECTRICITY" }
+function dictionary_main_damage( look )
+	local key, amount = "projectile", 0
+	for kind, v in pairs( look and look.damage or {} ) do
+		if v > amount or ( v == amount and v > 0 and kind < key ) then key, amount = kind, v end
+	end
+	return key, amount
+end
 
 -- Where Noita has a unique mechanic of its own, it is used instead: black holes, lasers, lightning,
 -- an empty ring's shockwave. A form left out here is the element's own (the wave, the field round the caster, the ring

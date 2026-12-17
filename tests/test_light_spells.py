@@ -939,6 +939,62 @@ class LightSpells(unittest.TestCase):
                     good = sum(Wiki.read(lua, d)[0] == key for d in drawings)
                     self.assertGreaterEqual(good, 14)
 
+    def test_new_signs_resize_existing_lights_and_keep_the_same_tray(self):
+        for key in ("floatglow", "floatglow_anchored", "carousel"):
+            with self.subTest(key=key):
+                lua = world_runtime()
+                g = lua.globals()
+                still_player(lua)
+                e = cast_page(lua, key)
+                g.simulate(25)
+                before = g.effect_params(e)
+                source = g.EntityGetFirstComponent(e, "LightComponent")
+                # The original light has no identifying tag in older saves.
+                g.ComponentRemoveTag(source, "witch_lamp_light")
+                carousel = key == "carousel"
+                page = lua.table_from(dict(named=key, swapped="fire" if carousel else None,
+                                           extras=lua.table_from(dict(grow=2, pierce=3 if carousel else None))))
+                spell = g.parse_spell_data(g.seal_page_data(page) + ";ink=gold:1")
+                self.assertEqual(e, g.cast_spell(g.PLAYER, spell, 0, -40, 1, 0, 200, -40, g.W.frame, None)[1])
+                g.simulate(1)
+                p = g.effect_params(e)
+                self.assertEqual((before.born, before.tray), (p.born, p.tray))
+                self.assertAlmostEqual(1.7, p.big)
+                self.assertEqual(2, len(g.EntityGetComponent(e, "LightComponent")))
+                radius = int((90 if carousel else 170) * 1.7)
+                self.assertEqual(radius, g.ComponentGetValue2(source, "radius"))
+                self.assertEqual(radius / 64, g.ComponentGetValue2(self.fog_sprites(lua, e)[0], "special_scale_x"))
+                if carousel:
+                    self.assertEqual(("fire", 12), (p.element, p.count))
+                    self.assertEqual(list(g.DICTIONARY_ELEMENTS.fire.color.values()),
+                                     [g.ComponentGetValue2(source, k) for k in "rgb"])
+                self.assertEqual(e, cast_page(lua, key))
+                g.simulate(1)
+                self.assertEqual(90 if carousel else 170, g.ComponentGetValue2(source, "radius"))
+                gold = g.EntityGetFirstComponent(e, "LightComponent", "witch_ink_glow")
+                self.assertEqual(200, g.ComponentGetValue2(gold, "radius"))
+                self.assertFalse(list(g.W.errors.values()))
+
+    def test_beam_recast_changes_reach_and_hides_fog_past_the_new_end(self):
+        lua = world_runtime()
+        g = lua.globals()
+        still_player(lua)
+        e = cast_page(lua, "light_beam")
+        g.simulate(25)
+        initial = g.effect_params(e).height
+        plain = len(self.fog_sprites(lua, e))
+        page = lua.table_from(dict(named="light_beam", extras=lua.table_from(dict(grow=2))))
+        spell = g.parse_spell_data(g.seal_page_data(page))
+        self.assertEqual(e, g.cast_spell(g.PLAYER, spell, 0, -40, 1, 0, 200, -40, g.W.frame, None)[1])
+        g.simulate(1)
+        self.assertAlmostEqual(initial * 1.7, g.effect_params(e).height)
+        self.assertGreater(len(self.fog_sprites(lua, e)), plain)
+        self.assertEqual(e, cast_page(lua, "light_beam"))
+        g.simulate(1)
+        self.assertAlmostEqual(initial, g.effect_params(e).height)
+        self.assertEqual(plain, sum(bool(g.ComponentGetValue2(m, "visible")) for m in self.fog_sprites(lua, e)))
+        self.assertFalse(list(g.W.errors.values()))
+
     def test_shorter_recast_does_not_shorten_a_longer_light(self):
         lua = world_runtime()
         g = lua.globals()

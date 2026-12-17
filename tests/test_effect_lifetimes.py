@@ -1,8 +1,9 @@
 """Recasting, overlapping and ending temporary enchantments."""
 
 import unittest
+import xml.etree.ElementTree as ET
 
-from harness import cast_page, freeze_enemies, world_runtime
+from harness import cast_page, freeze_enemies, read_game_file, world_runtime
 
 
 class EffectLifetimes(unittest.TestCase):
@@ -16,6 +17,15 @@ class EffectLifetimes(unittest.TestCase):
 
     def gravity(self):
         return self.g.ComponentGetValue2(self.platform, "pixel_gravity")
+
+    def test_curse_and_earth_sounds_use_the_banks_from_the_game_effects(self):
+        played = []
+        self.g.GamePlaySound = lambda bank, event, x, y: played.append((bank, event))
+        for cue, file in (("curse", "misc/effect_polymorph.xml"), ("earth", "projectiles/deck/crumbling_earth.xml")):
+            with self.subTest(cue=cue):
+                sound = ET.fromstring(read_game_file("data/entities/" + file)).find("AudioComponent")
+                self.g.effect_sound(cue, 1, 2)
+                self.assertEqual((sound.get("file"), sound.get("event_root") + "/create"), played[-1])
 
     def test_phantasmal_fire_has_a_bounded_visible_core_and_flickering_tips(self):
         dots = []
@@ -80,6 +90,34 @@ class EffectLifetimes(unittest.TestCase):
         self.assertFalse(g.ComponentGetValue2(extra, "has_special_scale"))
         self.assertEqual(1, g.ComponentGetValue2(extra, "special_scale_x"))
         self.assertEqual(5, g.ComponentGetValue2(extra_box, "aabb_max_x"))
+
+    def test_a_reduction_already_applied_does_not_shrink_again_when_the_clock_restarts(self):
+        g = self.g
+        enemy = g.ENEMIES[1]
+        box = g.EntityGetFirstComponent(enemy, "HitboxComponent")
+        width = g.ComponentGetValue2(box, "aabb_max_x")
+        self.reduce(enemy, 4)
+        g.W.frame = 0
+        g.simulate(1)
+        self.assertEqual(width / 2, g.ComponentGetValue2(box, "aabb_max_x"))
+        g.simulate(4)
+        self.assertEqual(width, g.ComponentGetValue2(box, "aabb_max_x"))
+
+    def test_removing_an_active_reduction_undoes_only_its_own_scale(self):
+        g = self.g
+        enemy = g.ENEMIES[1]
+        sprite = g.EntityGetFirstComponent(enemy, "SpriteComponent")
+        box = g.EntityGetFirstComponent(enemy, "HitboxComponent")
+        width = g.ComponentGetValue2(box, "aabb_max_x")
+        first = self.reduce(enemy, 4)
+        second = self.reduce(enemy, 8)
+        g.EntityKill(first)
+        self.assertEqual(.5, g.ComponentGetValue2(sprite, "special_scale_x"))
+        self.assertEqual(width / 2, g.ComponentGetValue2(box, "aabb_max_x"))
+        g.EntityKill(second)
+        self.assertFalse(g.ComponentGetValue2(sprite, "has_special_scale"))
+        self.assertEqual(width, g.ComponentGetValue2(box, "aabb_max_x"))
+        self.assertFalse(g.EntityGetComponent(enemy, "VariableStorageComponent", "witch_reduction_base"))
 
     def test_reductions_in_either_order_restore_only_the_original_overrides(self):
         g = self.g
@@ -278,6 +316,22 @@ class EffectLifetimes(unittest.TestCase):
         g.simulate(3)
         self.assertEqual((50, -40, .5, -1.5, 2), g.EntityGetTransform(id))
 
+    def test_breaking_only_the_last_hold_wakes_the_creature(self):
+        g = self.g
+        enemy = g.ENEMIES[1]
+        ai = g.EntityGetFirstComponent(enemy, "AnimalAIComponent")
+        dormant = g.EntityAddComponent2(enemy, "AnimalAIComponent", self.lua.table())
+        g.EntitySetComponentIsEnabled(enemy, dormant, False)
+        first = g.hold_creature(enemy, 10, "ribbon")
+        last = g.hold_creature(enemy, 10, "time")
+        g.simulate(2)
+        g.EntityKill(first)
+        self.assertFalse(g.ComponentGetIsEnabled(ai))
+        g.EntityKill(last)
+        self.assertTrue(g.ComponentGetIsEnabled(ai))
+        self.assertFalse(g.ComponentHasTag(ai, "witch_disabled_by_hold"))
+        self.assertFalse(g.ComponentGetIsEnabled(dormant))
+
     def test_only_the_last_hold_wakes_the_creature(self):
         id = self.g.ENEMIES[1]
         ai = self.g.EntityGetFirstComponent(id, "AnimalAIComponent")
@@ -354,6 +408,13 @@ class TimeStop(unittest.TestCase):
         self.g.simulate(frames)
         self.assertEqual(lifetime, self.g.ComponentGetValue2(self.proj, "lifetime"))
         self.assertEqual(velocity, self.g.ComponentGetValue2(self.vel, "mVelocity"))
+
+    def test_removing_the_clock_early_releases_the_projectile(self):
+        circle = self.stop(8)
+        self.check_after(2, 500, (0, 0))
+        self.g.EntityKill(circle)
+        self.g.EntityKill(self.g.EntityGetAllChildren(self.shot)[1])
+        self.check_after(1, 499, (-60, 0))
 
     def test_intersecting_circles_pause_once_and_release_once(self):
         self.stop(6)

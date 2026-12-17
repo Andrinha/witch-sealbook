@@ -643,7 +643,14 @@ local SIGN_STROKES = { dispersion = { min = 2 }, levitation = { min = 2 }, pull 
 	reflection = { max = 4 }, envelop = { max = 3 } }
 -- the extra ways a sign is drawn (templates.lua) need all their strokes: levitation drawn as an arrow
 -- in two strokes would take in slanted columns, a short-based column in one stroke - any bare line
-local VARIANT_STROKES = { levitation = { min = 3 }, column = { min = 2 }, regions = { max = 1 }, sights = { min = 2 } }
+local VARIANT_STROKES = { levitation = { min = 3 }, column = { min = 2 }, regions = { max = 1 }, sights = { min = 2 },
+	diamond = { min = 2, max = 4 } } -- a tall diamond drawn in one stroke could be Convergence or a water drop
+-- Stroke limits for individual variants in import_templates.py. The small arrow needs its head, shaft and foot.
+-- Between two wide nested corners, a third stroke can be Gathering's stem.
+local SIGN_VARIANT_LIMITS = {
+	levitation = { [4] = { min = 3, max = 3 } },
+	expansion = { [3] = { min = 2, max = 2 }, [4] = { min = 3 } },
+}
 -- center symbols with many parts can't be drawn in one or two strokes
 local SIGIL_STROKES = { aeriforms = { min = 5 }, crystal = { min = 4 }, concealment = { min = 4 }, sand = { min = 3 },
 	undulation = { min = 3 }, calling = { min = 3 }, unburning = { min = 3 }, whorl = { min = 3 }, owlcat = { min = 3 },
@@ -704,6 +711,7 @@ local function template_sets()
 		for _, key in ipairs( DICTIONARY_SIGN_ORDER ) do
 			for i, shape in ipairs( TEMPLATES_SIGNS[key] or {} ) do
 				local strokes = i > 1 and VARIANT_STROKES[key] or SIGN_STROKES[key]
+				if SIGN_VARIANT_LIMITS[key] then strokes = SIGN_VARIANT_LIMITS[key][i] or strokes end
 				entries[#entries + 1] = { key = key, shape = shape, strokes = strokes }
 				if DICTIONARY_SIGNS[key].mirror then
 					entries[#entries + 1] = { key = key, shape = mirrored( shape ), strokes = strokes, mirror = true }

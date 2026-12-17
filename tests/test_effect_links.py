@@ -13,10 +13,10 @@ class EffectLinks(unittest.TestCase):
     def tearDown(self):
         self.assertEqual([], list(self.g.W.errors.values()))
 
-    def swap_enemy_ids(self):
-        """Two creatures of the same kind come back from a save under each other's IDs."""
+    def swap_ids(self, first, second):
+        """Two entities come back from a save under each other's IDs."""
         self.lua.execute("""
-            local a, b = ENEMIES[1], ENEMIES[2]
+            local a, b = ...
             W.entities[a], W.entities[b] = W.entities[b], W.entities[a]
             for _, id in ipairs({a, b}) do
                 local actor = W.entities[id]
@@ -24,8 +24,58 @@ class EffectLinks(unittest.TestCase):
                 for _, c in ipairs(actor.comps) do W.comps[c].entity = id end
                 for _, child in ipairs(actor.children) do W.entities[child].parent = id end
             end
-            ENEMIES[1], ENEMIES[2] = b, a
-        """)
+        """, first, second)
+
+    def swap_enemy_ids(self):
+        enemies = self.g.ENEMIES
+        self.swap_ids(enemies[1], enemies[2])
+        enemies[1], enemies[2] = enemies[2], enemies[1]
+
+    def test_tracer_marks_stay_together_after_the_caster_changes_id(self):
+        from test_light_spells import item
+        g = self.g
+        a = item(self.lua, "first", -80, -40)
+        b = item(self.lua, "next", -150, -40)
+        c = item(self.lua, "third", -220, -40)
+        tracer = cast_page(self.lua, "light_tracer", -80)
+        self.swap_ids(g.PLAYER, g.ENEMIES[1])
+        g.PLAYER, g.ENEMIES[1] = g.ENEMIES[1], g.PLAYER
+        self.assertEqual(tracer, cast_page(self.lua, "light_tracer", -150))
+        self.assertEqual(g.effect_params(a).witch_fragment_group, g.effect_params(b).witch_fragment_group)
+        # A different caster with the original ID must start a separate set.
+        g.PLAYER = g.ENEMIES[1]
+        self.assertNotEqual(tracer, cast_page(self.lua, "light_tracer", -220))
+        self.assertNotEqual(g.effect_params(a).witch_fragment_group, g.effect_params(c).witch_fragment_group)
+
+    def test_legacy_tracer_renews_a_live_set_after_loading(self):
+        from test_light_spells import item
+        a = item(self.lua, "first", -80, -40, "caster:999")
+        b = item(self.lua, "next", -150, -40)
+        tracer = cast_page(self.lua, "light_tracer", -80)
+        self.assertEqual(tracer, cast_page(self.lua, "light_tracer", -150))
+        self.assertEqual(self.g.effect_params(a).witch_fragment_group, self.g.effect_params(b).witch_fragment_group)
+
+    def test_spiraling_flame_requires_the_original_book_after_loading(self):
+        from test_spiraling_flame import book_cast
+        self.check_held_book(book_cast(self.lua))
+
+    def test_watershot_requires_the_original_book_after_loading(self):
+        from test_watershot import book_pour
+        self.check_held_book(book_pour(self.lua))
+
+    def check_held_book(self, stream):
+        g = self.g
+        book, other = g.BOOK_ITEM, g.EntityCreateNew("unrelated item")
+        g.EntityAddChild(g.PLAYER, other)
+        self.swap_ids(book, other)
+        g.ComponentSetValue2(g.INV, "mActiveItem", other)
+        g.simulate(1)
+        self.assertTrue(g.EntityGetIsAlive(stream))
+        self.assertEqual(other, g.effect_params(stream).channel_book)
+        g.EntityKill(other)
+        g.ComponentSetValue2(g.INV, "mActiveItem", book)
+        g.simulate(1)
+        self.assertFalse(g.EntityGetIsAlive(stream))
 
     def test_labyrinth_only_returns_the_creature_that_was_inside(self):
         g = self.g
@@ -141,11 +191,39 @@ class EffectLinks(unittest.TestCase):
         g.EntitySetTransform(g.PLAYER, 80, -40, .75, -1.25, .6)
         g.simulate(75)
         self.assertEqual((-90, -40, .75, -1.25, .6), g.EntityGetTransform(g.PLAYER))
+        self.reload_windows()
+        g.simulate(1)
+        self.assertEqual(-90, g.EntityGetTransform(g.PLAYER)[0])
         g.EntitySetTransform(g.PLAYER, -65, -40)
         g.simulate(2)
         g.EntitySetTransform(g.PLAYER, -90, -40)
         g.simulate(1)
         self.assertEqual(80, g.EntityGetTransform(g.PLAYER)[0])
+
+    def reload_windows(self):
+        self.lua.execute("""
+            run_clock_update()
+            W.frame = 1
+            run_clock_update()
+            W.frame = 0 -- simulate() increments first, so the first update runs on frame 1
+            PORTAL_COOLDOWN = nil
+            EFFECT_MODES.portal = nil
+            dofile("mods/witch_notebook/files/effects/portal.lua")
+        """)
+
+    def test_a_window_cooldown_stays_with_its_traveller_after_loading(self):
+        g = self.g
+        freeze_enemies(self.lua, ((80, -40), (280, -40), (380, -40)))
+        cast_page(self.lua, "windowway", 80, -40)
+        cast_page(self.lua, "windowway", -90, -40)
+        g.simulate(1)
+        self.assertEqual(-90, g.EntityGetTransform(g.ENEMIES[1])[0])
+        self.swap_enemy_ids()
+        self.reload_windows()
+        g.EntitySetTransform(g.ENEMIES[2], 80, -40)
+        g.simulate(1)
+        for i in (1, 2):
+            self.assertEqual(-90, g.EntityGetTransform(g.ENEMIES[i])[0])
 
     def test_handheld_windows_forget_expired_cooldowns(self):
         g = self.g
@@ -158,10 +236,16 @@ class EffectLinks(unittest.TestCase):
             shots.append(shot)
         g.simulate(1)
         self.assertEqual((96, -44, .25, 1.5, 2), g.EntityGetTransform(shots[0]))  # one pixel off-center
+        self.reload_windows()
+        g.simulate(12)
+        self.assertEqual(96, g.EntityGetTransform(shots[0])[0])
+        for shot in shots:
+            saved = g.EntityGetComponentIncludingDisabled(shot, "VariableStorageComponent", "witch_window_ready")
+            self.assertEqual(1, len(saved))
         for shot in shots:
             g.EntityKill(shot)
         g.simulate(65)
-        self.assertFalse(any(g.PORTAL_COOLDOWN[shot] for shot in shots))
+        self.assertFalse(g.PORTAL_COOLDOWN and any(g.PORTAL_COOLDOWN[shot] for shot in shots))
 
     def test_a_slain_double_does_not_leave_its_trail_in_the_shared_vm(self):
         g = self.g

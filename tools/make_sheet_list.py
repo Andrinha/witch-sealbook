@@ -16,14 +16,16 @@ import run_tests as R  # noqa: E402
 
 def sheet_list_source():
     lua = R.load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(R.read_mod_file("files/grimoire.lua"))
     lua.execute("sheets_create()")
     return lua.globals().virtual["mods/witch_notebook/files/sheet_list.lua"]
 
 
 def main():
     path = os.path.join(MOD, "files", "sheet_list.lua")
-    open(path, "w", encoding="utf-8", newline="\n").write(sheet_list_source())
+    source = sheet_list_source()
+    with open(path, "w", encoding="utf-8", newline="\n") as target:
+        target.write(source)
     print("written", path)
 
 

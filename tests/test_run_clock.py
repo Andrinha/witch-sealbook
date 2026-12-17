@@ -10,9 +10,11 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import world_runtime  # noqa: E402
+from harness import cast_page, world_runtime  # noqa: E402
 
 BOOK = r'''
+dofile_once("mods/witch_notebook/files/carriers.lua")
+carriers_create()
 GlobalsSetValue( "witch_notebook.active_spell", "element=fire;form=column" )
 BOOK = EntityCreateNew( "book" )
 EntityAddComponent2( BOOK, "VariableStorageComponent", { name = "witch_notebook_next_cast", value_int = 0 } )
@@ -42,6 +44,23 @@ def skip(lua, n):
 
 
 class RunClock(unittest.TestCase):
+    def test_a_spell_born_on_frame_zero_starts_only_once_and_extends_from_now(self):
+        lua = world_runtime()
+        g = lua.globals()
+        g.W.frame = 0
+        g.run_clock_update()
+        e = lua.eval('effect_spawn("zone", "beastward", 40, GROUND - 8, { frames = 3, r = 30, owner = PLAYER })')
+        g.run_script(e, "mods/witch_notebook/files/effects/run.lua")
+        step(lua, 2)
+        self.assertEqual(1, len(g.EntityGetComponentIncludingDisabled(e, "LightComponent")))
+        self.assertEqual(0, g.effect_params(e).born)
+        g.effect_extend(e, 3)
+        step(lua, 2)
+        self.assertTrue(g.EntityGetIsAlive(e))
+        step(lua, 1)
+        self.assertFalse(g.EntityGetIsAlive(e))
+        self.assertEqual([], list(g.W.errors.values()))
+
     def test_the_clock_goes_on(self):
         lua, G = world()
         self.assertEqual(G.W.frame, G.run_frame())
@@ -73,6 +92,55 @@ class RunClock(unittest.TestCase):
         lua.execute(f"effect_set( {e}, 'born', run_frame() + 200000 )")
         step(lua, 125)
         self.assertFalse(G.EntityGetIsAlive(e))
+
+    def test_only_the_quill_owner_waits_and_only_while_it_exists(self):
+        lua, g = world()
+        lua.execute(BOOK)
+        quill = cast_page(lua, "wand_of_water")
+        self.assertIsNone(g.click())
+        self.assertFalse(g.book_busy(g.run_frame(), g.EntityCreateNew("other")))
+        step(lua, 4)
+        reload(lua)
+        self.assertIsNone(g.click())
+        g.EntityKill(quill)
+        self.assertIsNotNone(g.click())
+        self.assertEqual([], list(g.W.errors.values()))
+
+    def test_quill_ignores_fire_while_controls_are_disabled_or_inventory_is_open(self):
+        lua, g = world()
+        cast_page(lua, "wand_of_water")
+        lua.execute('''
+            drawn = 0
+            function GameCreateParticle(m, x, y, n) drawn = drawn + n end
+            function GameIsInventoryOpen() return inventory end
+            c = EntityGetFirstComponent(PLAYER, "ControlsComponent")
+            ComponentSetValue2(c, "mButtonDownFire", true)
+            ComponentSetValue2(c, "enabled", false)
+        ''')
+        step(lua, 4)
+        self.assertEqual(0, g.drawn)
+        g.ComponentSetValue2(g.c, "enabled", True)
+        g.inventory = True
+        step(lua, 4)
+        self.assertEqual(0, g.drawn)
+        g.inventory = False
+        step(lua, 4)
+        self.assertGreater(g.drawn, 0)
+        self.assertEqual([], list(g.W.errors.values()))
+
+    def test_book_casts_when_the_last_of_two_quills_expires(self):
+        lua, g = world()
+        lua.execute(BOOK)
+        first, second = (cast_page(lua, "wand_of_water") for _ in range(2))
+        g.effect_set(first, "frames", 6)
+        g.effect_set(second, "frames", 2)
+        step(lua, 3)
+        self.assertFalse(g.EntityGetIsAlive(second))
+        self.assertIsNone(g.click())
+        step(lua, 4)
+        self.assertFalse(g.EntityGetIsAlive(first))
+        self.assertIsNotNone(g.click())
+        self.assertEqual([], list(g.W.errors.values()))
 
     def test_the_books_cast_after_the_quill(self):
         # saved while the quill of water drew: loaded, the books cast again once its time is over

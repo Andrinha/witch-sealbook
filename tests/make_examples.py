@@ -165,7 +165,7 @@ def card(lua, c, seed):
 def reference_cards(lua):
     """The complete seals from wha-spell-simulator's samples"""
     out = []
-    for sample in json.load(open(os.path.join(t.MOD, "tests", "data", "wha_sample_spells.json"), encoding="utf-8")):
+    for sample in json.loads(t.read_mod_file("tests/data/wha_sample_spells.json")):
         strokes = [[(10 + p["x"] * 160, 10 + p["y"] * 160) for p in st] for st in sample["strokes"]]
         got, spell = t.run(lua, strokes)
         text = effect_text(lua, spell) if spell else "not recognized"

@@ -66,6 +66,73 @@ class MirrorCloak(unittest.TestCase):
         self.assertEqual(lua.eval("look")(), (PLAYER_SPRITE, 6, 14, 1, herd))
         self.assert_clean(lua)
 
+    def test_switching_items_cannot_leave_a_visible_arm_or_lose_its_original_alpha(self):
+        for equipped in (True, False):
+            with self.subTest(equipped=equipped):
+                lua = world()
+                g = lua.globals()
+                arm = g.EntityGetAllChildren(g.PLAYER, "player_arm_r")[1]
+                other = g.EntityAddComponent2(arm, "SpriteComponent", lua.table(alpha=.25))
+                g.ComponentSetValue2(g.ARM, "alpha", .75)
+                g.EntitySetComponentIsEnabled(arm, g.ARM, equipped)
+                effect = cast_page(lua, "mirror_cloak")
+                g.effect_set(effect, "frames", 3)
+                g.simulate(1)
+                g.EntitySetComponentIsEnabled(arm, g.ARM, not equipped)
+                self.assertEqual(0, g.ComponentGetValue2(g.ARM, "alpha"))
+                self.assertEqual(0, g.ComponentGetValue2(other, "alpha"))
+                g.simulate(3)
+                self.assertEqual(not equipped, g.ComponentGetIsEnabled(g.ARM))
+                self.assertEqual(.75, g.ComponentGetValue2(g.ARM, "alpha"))
+                self.assertEqual(.25, g.ComponentGetValue2(other, "alpha"))
+                self.assert_clean(lua)
+
+    def test_dispelling_a_cloak_restores_even_a_disabled_body_and_herd(self):
+        lua = world()
+        g = lua.globals()
+        before = g.look()
+        effect = cast_page(lua, "mirror_cloak")
+        g.simulate(2)
+        g.EntitySetComponentIsEnabled(g.PLAYER, g.BODY, False)
+        genome = g.EntityGetFirstComponent(g.PLAYER, "GenomeDataComponent")
+        g.EntitySetComponentIsEnabled(g.PLAYER, genome, False)
+        g.EntityKill(effect)
+        self.assertFalse(g.ComponentGetIsEnabled(g.BODY))
+        self.assertFalse(g.ComponentGetIsEnabled(genome))
+        g.EntitySetComponentIsEnabled(g.PLAYER, genome, True)
+        g.EntitySetComponentIsEnabled(g.PLAYER, g.BODY, True)
+        self.assertEqual(before, g.look())
+        self.assert_clean(lua)
+
+    def test_dispelling_a_replacement_before_it_starts_returns_the_original_look(self):
+        lua = world()
+        g = lua.globals()
+        before = g.look()
+        cast_page(lua, "mirror_cloak")
+        g.simulate(2)
+        next_cloak = cast_page(lua, "mirror_cloak")
+        g.EntityKill(next_cloak)
+        self.assertEqual(before, g.look())
+        arm = g.EntityGetAllChildren(g.PLAYER, "player_arm_r")[1]
+        self.assertFalse(g.EntityGetComponentIncludingDisabled(arm, "VariableStorageComponent", "witch_arm_alpha"))
+        self.assertFalse(g.ComponentHasTag(g.BODY, "witch_borrowed_body"))
+        self.assert_clean(lua)
+
+    def test_recasting_on_a_spriteless_beast_drops_the_old_beasts_look(self):
+        lua = world()
+        g = lua.globals()
+        before = g.look()
+        cast_page(lua, "mirror_cloak")
+        g.simulate(2)
+        g.EntitySetTransform(g.ENEMIES[2], 8, -40)
+        g.ComponentSetValue2(g.EntityGetFirstComponent(g.ENEMIES[2], "GenomeDataComponent"), "herd_id", 9)
+        second = cast_page(lua, "mirror_cloak")
+        g.simulate(2)
+        self.assertEqual((*before[:-1], 9), g.look())
+        g.EntityKill(second)
+        self.assertEqual(before, g.look())
+        self.assert_clean(lua)
+
     def test_a_second_cloak_over_the_first_still_returns_the_true_look(self):
         lua = world()
         herd = lua.eval("PLAYER_HERD")

@@ -5,8 +5,6 @@
 
 local TEMPLATES = "mods/witch_notebook/files/entities/templates/"
 local GFX = "mods/witch_notebook/files/gfx/"
-local DAMAGE_TYPES = { fire = "DAMAGE_FIRE", ice = "DAMAGE_ICE", projectile = "DAMAGE_PROJECTILE", slice = "DAMAGE_SLICE",
-	explosion = "DAMAGE_EXPLOSION", electricity = "DAMAGE_ELECTRICITY" }
 local BASE = DICTIONARY_CARRIER_BASE -- their lifetimes, the field's radius and damage
 
 local FIRE_LOOP = [[
@@ -80,10 +78,10 @@ function carriers_create()
 
 	for key, look in pairs( DICTIONARY_LOOKS ) do
 		local color = DICTIONARY_ELEMENTS[key].color
-		local damage_attrs, main_type, main_amount = {}, "projectile", 0
+		local damage_attrs = {}
+		local main_type, main_amount = dictionary_main_damage( look )
 		for kind, amount in pairs( look.damage or {} ) do
 			damage_attrs[#damage_attrs + 1] = kind .. '="' .. amount .. '"'
-			if amount > main_amount then main_type, main_amount = kind, amount end
 		end
 		local explode = ( look.explode or 0 ) > 0
 		local common = {
@@ -136,7 +134,7 @@ function carriers_create()
 		ModTextFileSetContent( carrier_file( key, "field" ), shot_audio( fill( field, copy( common, {
 			field_radius = BASE.field_radius, field_lifetime = BASE.field_lifetime, field_interval = 2,
 			field_damage = main_amount * BASE.field_damage, field_every = BASE.field_every,
-			field_damage_type = DAMAGE_TYPES[main_type] or "DAMAGE_PROJECTILE",
+			field_damage_type = DICTIONARY_DAMAGE_TYPES[main_type] or "DAMAGE_PROJECTILE",
 			light_radius = 60,
 		} ) ), key, false ) )
 		if look.material then

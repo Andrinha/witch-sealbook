@@ -279,8 +279,7 @@ local function stream( e, p, age )
 	ComponentSetValue2( plume, "count_max", 1 )
 	ComponentSetValue2( plume, "custom_alpha", p.hidden == 1 and 0.12 or 1 )
 	ComponentSetValue2( plume, "is_emitting", open )
-	local lights = EntityGetComponent( e, "LightComponent" ) or {}
-	local light = lights[#lights]
+	local light = effect_find_light( e, "witch_flame_light", 255, 135, 40 )
 	if light then
 		ComponentSetValue2( light, "update_properties", true )
 		ComponentSetValue2( light, "radius", p.hidden == 1 and 12 or 80 )
@@ -304,7 +303,7 @@ local function stream( e, p, age )
 end
 
 local function column( e, p, age, x, y )
-	if p.mode == "spiral" and ( p.channel_book or 0 ) > 0 then stream( e, p, age ); return end
+	if p.mode == "spiral" and p.channel_book ~= nil then stream( e, p, age ); return end
 	if age >= p.frames then EntityKill( e ); return end
 	local travel = ( p.travel or 0 ) + p.speed / 60
 	local limit = p.stop or p.reach

@@ -4,7 +4,7 @@
 -- (spell_tuning, SIGN_AMOUNTS, SIGN_CONVERTS; manifest.lua MANIFEST_SCALE) to the carriers' own (DICTIONARY_CARRIER_BASE),
 -- for the seal as drawn, in its inks (on average: blood's power jumps). The Test Book writes them beside its pages
 -- (test_book.lua), a book under a drawn seal the mouse is over (notebook.lua).
---   spell_notes( data, plain ) -> { { text = , kind = "head" | "body" | "sign" | "test" | "diff" }, ... }
+--   spell_notes( data, plain, book ) -> { { text = , kind = "head" | "body" | "sign" | "test" | "diff" }, ... }
 --   ('data', 'plain': what pages keep, serialize_spell; 'plain': the seal without the signs tried, or nil)
 
 local HP = 25 -- the game's damage 1 is 25 hit points
@@ -73,13 +73,12 @@ local function numbers( spell, how, power )
 	local base, n, carrier = DICTIONARY_CARRIER_BASE, {}, how.carrier
 	local ctx = { spell = spell, power = power }
 	if carrier == "field" and how.own then
-		local main = 0
-		for _, v in pairs( look.damage or {} ) do main = math.max( main, v ) end
+		local _, main = dictionary_main_damage( look )
 		local life = math.max( 30, base.field_lifetime + tuned.field_lifetime )
 		if strong then life = math.floor( life * strong.lifetime ) end
 		n.radius, n.lasts = base.field_radius * size, life
 		n.dps = main * base.field_damage * tuned.field_damage * ( strong and strong.damage or 1 ) * 60 / base.field_every * HP
-	elseif how.own and ( carrier == "bolt" or carrier == "orb" or carrier == "hover" or how.at == "sky" ) then
+	elseif how.own and ( carrier == "bolt" or carrier == "orb" or carrier == "hover" or how.effect.at == "sky" ) then
 		local splash = how.effect.splash
 		if splash then
 			-- a splash's drops (cast.lua spawn)
@@ -103,13 +102,13 @@ local function numbers( spell, how, power )
 		local blast = splash and math.floor( ( look.explode or 0 ) / 2 ) or look.explode or 0
 		if blast > 0 then n.blast = ( blast + tuned.blast ) * size end
 		-- piercing makes as many shots, unless a resonance takes it (Cluster's one big shot)
-		n.shots = math.max( how.effect.copies or 1, ( resonance and resonance.consumed.pierce ) and 0 or b.pierce or 0 )
+		n.shots = spell_shot_count( how.effect, b, resonance )
 		local spread = 2 + 20 * ( spell.spread - spell.focus ) + 15 * ( spell.directed and 0 or spell.tilt )
 		if spread >= 1 and carrier ~= "hover" then n.spread = spread end
 	elseif carrier == "nova" and spell.element ~= "shockwave" then
 		n.radius = MANIFEST_SCALE.size( ctx, 55 )
 	elseif carrier == "ring" then
-		n.lights = 10 + 2 * math.min( 4, math.floor( b.pierce or 0 ) )
+		n.lights = 10 + dictionary_extra_lights( b.pierce )
 		n.radius, n.lasts = 24 * MANIFEST_SCALE.grown( ctx ), MANIFEST_SCALE.secs( ctx, 10 )
 	end
 	return n
@@ -151,14 +150,18 @@ local function heading( spell, how )
 		if spell.manifest == "repeat" then text = text .. " x" .. math.max( 1, math.floor( spell.repeats or 1 ) ) end
 		return text .. " (element: " .. element .. ")"
 	end
-	if spell.element == "shockwave" then return "A shockwave from the seal: it pushes creatures away, harms nothing" end
+	if spell.element == "shockwave" then return "A shockwave pushes creatures and loose objects away and deals minor damage" end
 	local carrier, at = how.carrier, how.at
 	if not how.own then
 		-- the game's own projectile: its words say where, or they are told; three or more signs of Expansion on the
 		-- game's black hole make it a giga black hole (dictionary.lua)
 		local text = how.effect.text:gsub( "^%l", string.upper )
 		if giga_black_hole( spell.behaviors, how.effect ) then text = "Giga " .. text:lower() end
-		if not ( text:find( " at the ", 1, true ) or text:find( " over the ", 1, true ) or text:find( " from ", 1, true ) ) then
+		if at == "enemy" and how.effect.at == "sky" then
+			text = text:gsub( " from the sky$", "" ) .. " from above the nearest enemy"
+		elseif at == "enemy" and text:find( "the target", 1, true ) then
+			text = text:gsub( "the target", "the nearest enemy" )
+		elseif not ( text:find( " at the ", 1, true ) or text:find( " over the ", 1, true ) or text:find( " from ", 1, true ) ) then
 			text = text .. where( at )
 		end
 		return text .. " (the game's own spell)"
@@ -167,9 +170,18 @@ local function heading( spell, how )
 	if carrier == "bolt" and at ~= "sky" then return "A shot of " .. element .. where( at ) end
 	if carrier == "orb" then return "A slow orb of " .. element .. where( at ) end
 	if carrier == "hover" then return "An orb of " .. element .. where( at ) .. ", and stays" end
-	if carrier == "nova" then return "A wave of " .. element .. " runs out from you" .. ( at ~= "self" and ( ", " .. WHERE[at] ) or "" ) end
-	if carrier == "ring" then return "Lights of " .. element .. " circle around you" end
-	if carrier == "cloud" and at == "sky" then return "Shots of " .. element .. " rain from above the cursor" end
+	if carrier == "nova" then
+		local center = at == "enemy" and "the nearest enemy" or at == "target" and "the cursor" or "you"
+		local direction = ( spell.behaviors.pull or 0 ) > 0 and " rushes in towards " or " spreads out from "
+		return "A wave of " .. element .. direction .. center
+	end
+	if carrier == "ring" then
+		if spell.resonance == "blades" then return "Blades of " .. element .. " circle around you" end
+		return ( element == "light" and "Lights" or "Lights of " .. element ) .. " circle around you"
+	end
+	if carrier == "cloud" and how.effect.at == "sky" then
+		return "Shots of " .. element .. " rain from above " .. ( at == "enemy" and "the nearest enemy" or "the cursor" )
+	end
 	if carrier == "cloud" then
 		return "A cloud " .. ( at == "enemy" and "over the nearest enemy" or "over the cursor" ) .. " rains " .. name_of( spell.element )
 	end
@@ -189,11 +201,23 @@ local function touch( spell, how )
 	end
 	local look = DICTIONARY_LOOKS[spell.element]
 	if not look or not how.own or spell.manifest or spell.shape then return nil end
-	if how.carrier == "ring" then return table.concat( { "strikes whom it touches", status_word( look.status ) }, ", " ) end
+	if how.carrier == "ring" then
+		if spell.resonance == "blades" then return "Deals slice damage on contact" end
+		return table.concat( { "strikes whom it touches", status_word( look.status ) }, ", " )
+	end
+	if how.carrier == "cloud" and how.effect.at ~= "sky" then
+		-- The particles of a rain cloud are its material, without the bolt's damage or on-hit status.
+		return look.material and "Drops " .. look.material:gsub( "_", " " ) or nil
+	end
 	local parts = {}
 	local types = {}
-	for kind in pairs( look.damage or {} ) do types[#types + 1] = kind end
-	table.sort( types )
+	if how.carrier == "field" or how.carrier == "nova" then
+		local kind, amount = dictionary_main_damage( look )
+		if amount > 0 or how.carrier == "nova" then types[1] = kind end
+	else
+		for kind in pairs( look.damage or {} ) do types[#types + 1] = kind end
+		table.sort( types )
+	end
 	if #types > 0 then parts[#parts + 1] = table.concat( types, "+" ) .. " damage" end
 	parts[#parts + 1] = status_word( look.status )
 	-- (a field puts no matter that sets solid on its circle: behaviors/field.lua; an element with a glow of its own shines
@@ -202,7 +226,7 @@ local function touch( spell, how )
 	if look.material and not shines and not ( how.carrier == "field" and DICTIONARY_FIELD_SOLID[look.material] ) then
 		parts[#parts + 1] = "leaves " .. look.material:gsub( "_", " " )
 	end
-	if ( look.knockback or 0 ) >= 60 then parts[#parts + 1] = "knocks back" end
+	if how.carrier ~= "field" and ( look.knockback or 0 ) >= 60 then parts[#parts + 1] = "knocks back" end
 	-- the element's nature (element_traits.lua): how its shots and orbs fly and what they leave where they end
 	if TRAIT_CARRIERS and TRAIT_CARRIERS[how.carrier] then
 		local traits = element_traits( spell.element, how.effect.splash )
@@ -237,24 +261,32 @@ local function sign_text( key, w, spell, how )
 		return "releases " .. count .. ( count == 1 and " piercing bolt" or " piercing bolts" ) .. " from the tip"
 	end
 	if own == "blade" and BLADE_SIGNS[key] then return BLADE_SIGNS[key] end
-	if own then
+	if own or carrier == "nova" or carrier == "ring" then
 		local ctx = { spell = spell, power = 1.5 }
 		if key == "grow" or key == "shrink" then return ( key == "grow" and "bigger, " or "smaller, " ) .. times( MANIFEST_SCALE.grown( ctx ) ) end
 		if key == "still" then return "lasts longer, " .. times( MANIFEST_SCALE.hold_time( ctx ) ) end
+		if key == "strong" and not own then return "hits " .. times( MANIFEST_SCALE.strengthened( ctx ) ) end
+	end
+	if own then
+		if key == "pierce" and own == "carousel" then return "adds " .. dictionary_extra_lights( w ) .. " lights" end
 		if key == "pierce" then return "more of it: +" .. math.min( 4, math.floor( w ) ) end
 		if key == "strong" then return "stronger" end
 		if key == "mimic" then return "follows the cursor", "move the mouse after casting" end
 		if key == "reflect" then return "a halo around the sculpture turns incoming shots back", "cast it into a line of fire" end
 	end
+	if placed and ( key == "homing" or key == "aim" or key == "project" ) then
+		if spell.behaviors.sense then return "appears at the cursor if no enemy is in reach", "aim far from enemies" end
+		return "appears at the cursor instead", "aim away from yourself"
+	end
 	if key == "pierce" then
 		if carrier == "ring" then return "more lights" end
-		return math.floor( w ) .. " shots at once, each passes through enemies", "shoot into a group of enemies"
+		local count = spell_shot_count( how.effect, spell.behaviors )
+		return count == 1 and "the shot passes through enemies" or count .. " shots at once, each passes through enemies",
+			"shoot into a group of enemies"
 	elseif key == "homing" then
-		if placed then return "appears at the cursor instead", "aim away from yourself" end
-		if carrier == "cloud" and how.at ~= "sky" then return "drifts to hang over the enemy nearest to it", "cast it beside an enemy" end
+		if carrier == "cloud" and how.effect.at ~= "sky" then return "drifts to hang over the enemy nearest to it", "cast it beside an enemy" end
 		return "turns towards enemies within " .. math.floor( a.reach ) .. " px", "shoot past an enemy, not at it"
 	elseif key == "aim" then
-		if placed then return "appears at the cursor instead", "aim away from yourself" end
 		return "flies straight to the point aimed at and bursts there", "aim at empty air: it stops at the cursor"
 	elseif key == "sense" then
 		if placed or carrier == "cloud" then return "appears at the enemy nearest to you, within 180 px", "stand near an enemy, aim elsewhere" end
@@ -281,14 +313,12 @@ local function sign_text( key, w, spell, how )
 		}
 		return what[key][1], what[key][2]
 	elseif key == "grow" then
-		if carrier == "ring" then return "a wider ring" end
 		-- three or more of them on the game's black hole make it a giga black hole (dictionary.lua)
 		if giga_black_hole( spell.behaviors, how.effect ) then
 			return "a giga black hole, devouring far wider", "aim it at what must be gone for good"
 		end
 		return "bigger, " .. times( a.size ) .. ( placed and "" or ( ", hits " .. times( a.damage ) .. ", slower" ) )
 	elseif key == "shrink" then
-		if carrier == "ring" then return "a tighter ring" end
 		return "smaller, " .. times( a.size ) .. ( placed and "" or ( ", faster " .. times( a.speed ) ) )
 	elseif key == "strong" then
 		return "hits " .. times( a.damage ) .. ", lasts " .. times( a.lifetime )
@@ -297,7 +327,6 @@ local function sign_text( key, w, spell, how )
 	elseif key == "spin" or key == "whirl" then
 		return "curls in loops as it flies"
 	elseif key == "still" then
-		if carrier == "ring" then return "lasts longer" end
 		return "slows to a stop and hangs in the air, " .. seconds( a.frames ) .. " longer"
 	elseif key == "hold" then
 		return "holds whom it strikes in " .. element .. " for " .. seconds( a.frames ), "hit an enemy"
@@ -320,8 +349,6 @@ local function sign_text( key, w, spell, how )
 		if carrier == "nova" then return "turns enemies' projectiles back as it passes", "cast it under fire" end
 		return "turns enemies' projectiles back" .. ( carrier == "hover" and ( " within " .. math.floor( a.r ) .. " px" ) or "" ),
 			"stand in it under fire"
-	elseif key == "project" then
-		return "appears at the cursor instead", "aim away from yourself"
 	elseif key == "bound" then
 		return "its edge keeps creatures out of the circle round you (in, at the target)", "let an enemy walk into it"
 	elseif key == "launch" then
@@ -349,9 +376,9 @@ local function with_inks( spell, power )
 			if ink.range then spell.range = spell.range + ink.range * share end
 			local hint = ink.hint
 			if ink.hidden then
-				hint = share >= INK_HIDE_SHARE and "hides the seal from the Knights"
+				hint = ink_hides_seal( shares ) and "hides the seal from the Knights"
 					or "still visible to the Knights (needs " .. math.floor( INK_HIDE_SHARE * 100 ) .. "%)"
-			elseif ink.waterproof and share < 1 then
+			elseif ink.waterproof and share < INK_WATERPROOF_SHARE then
 				hint = "reduces the loss of power while wet"
 			end
 			words[#words + 1] = ink.name .. ( share < 1 and ( " (" .. math.floor( share * 100 + 0.5 ) .. "%)" ) or "" ) .. ": " .. hint
@@ -362,7 +389,7 @@ local function with_inks( spell, power )
 end
 
 local function prepared( data )
-	local spell = parse_spell_data( data )
+	local spell = spell_resolve_page( parse_spell_data( data ) )
 	local power, inks = with_inks( spell, 0.5 + ( spell.precision or 1 ) )
 	return spell, power, inks
 end
@@ -375,7 +402,7 @@ function spell_numbers( data )
 	return numbers( spell, how, power )
 end
 
-function spell_notes( data, plain )
+function spell_notes( data, plain, book )
 	local spell, power, inks = prepared( data )
 	local out = {}
 	local function add( text, kind ) if text and text ~= "" then out[#out + 1] = { text = text, kind = kind } end end
@@ -403,6 +430,11 @@ function spell_notes( data, plain )
 	else
 		add( heading( spell, how ), "head" )
 	end
+	local forbidden, visible = spell_forbidden_status( spell )
+	if forbidden then
+		add( visible and "Forbidden magic. The Knights Moralis can see this cast."
+			or "Forbidden magic, hidden from the Knights Moralis.", "warning" )
+	end
 	-- a resonance (resonances.lua): what it does and what it is drawn of; one that makes magic of its own has none of the
 	-- carrier's numbers, nor its touch
 	if resonance then
@@ -415,8 +447,12 @@ function spell_notes( data, plain )
 	end
 	add( table.concat( said, ", " ), "body" )
 	if not ( resonance and resonance.replaces ) then add( touch( spell, how ), "body" ) end
+	-- A named drawing can contain signs from its underlying recipe that have no
+	-- effect on the page's own magic. The individual glyphs can still be studied.
+	local own = spell.manifest or spell.shape
 	for _, b in ipairs( DICTIONARY_BEHAVIORS ) do
 		local w = spell.behaviors[b.key]
+		if w and spell.named and own and not dictionary_behavior_works( b.key, how.carrier, own ) then w = nil end
 		-- the signs a resonance takes for itself, or that only it reads, are told by the resonance
 		if resonance and w and ( resonance.consumed[b.key] or not dictionary_behavior_works( b.key, how.carrier ) ) then w = nil end
 		if w and ( b.key ~= "thrust" or spell.manifest == "blade" ) and b.key ~= "float" then
@@ -426,9 +462,9 @@ function spell_notes( data, plain )
 			if test then add( "try: " .. test, "test" ) end
 		end
 	end
-	-- the seals drawn inside it and linked to it are cast with it
-	local parts = spell.named and spell.manifest == "blade" and {}
-		or { { spell.subs, "Inside it, cast with it: " }, { spell.links, "Linked, cast with it: " } }
+	-- A named manifestation casts as a whole, including the small circles in its design (cast_spell).
+	local parts = spell_casts_parts( spell )
+		and { { spell.subs, "Inside it, cast with it: " }, { spell.links, "Linked, cast with it: " } } or {}
 	for _, part in ipairs( parts ) do
 		for _, other in ipairs( part[1] or {} ) do
 			local how_other = manifestation( other )
@@ -451,8 +487,12 @@ function spell_notes( data, plain )
 		if #changed > 0 then add( "Changed: " .. table.concat( changed, ", " ), "diff" ) end
 	end
 	-- the stronger the seal, the longer the book waits after it (cast.lua seal_recharge)
-	local recharge = seal_recharge and seal_recharge( spell ) or 0
-	if recharge > 0 then add( "Recharges " .. seconds( recharge ) .. " beyond the book's delay", "diff" ) end
+	local recharge = seal_recharge( spell )
+	if book and ( recharge > 0 or ink_haste( spell ) > 0 ) then
+		add( string.format( "Recharges in %.2f s", seal_cast_delay( book, spell ) / 60 ), "diff" )
+	elseif recharge > 0 and ink_haste( spell ) == 0 then
+		add( "Recharges " .. seconds( recharge ) .. " beyond the book's delay", "diff" )
+	end
 	local misfire = math.floor( misfire_chance( spell ) + 0.5 )
 	if misfire >= 5 then add( "Misfires " .. misfire .. "% of the casts", "diff" ) end
 	return out

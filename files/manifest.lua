@@ -10,7 +10,6 @@ local M = MANIFESTS
 
 WINDOW_VAR = "witch_notebook.window" -- the Windowway's first window, waiting for its pair
 DOOR_VAR = "witch_notebook.door"     -- the place the Doorknob remembers
-BUSY_VAR = "witch_notebook.busy_until" -- the book doesn't cast while the quill of water draws
 
 -- The signs work on every way of manifesting too, not only on projectiles: Expansion makes it bigger, its inverse
 -- smaller, Strengthening stronger, Stability and Stillness make it last, Piercing makes more of it (sculptures, lights),
@@ -34,12 +33,16 @@ local function grown( ctx )
 	return ( 1 + 0.35 * math.min( 2, mod( ctx, "grow" ) ) ) / ( 1 + 0.35 * math.min( 2, mod( ctx, "shrink" ) ) )
 end
 
+local function strengthened( ctx )
+	return 1 + 0.3 * math.min( 2, mod( ctx, "strong" ) )
+end
+
 -- how big: 'v', bigger with force, layers and Expansion
 local function size( ctx, v )
 	return v * grown( ctx ) * math.max( 0.7, math.min( 2, 1 + 0.25 * ( ctx.spell.force or 0 ) + 0.2 * ( ctx.spell.layers or 0 ) ) )
 end
 -- the same, for spell_notes.lua to tell (ctx: { spell, power })
-MANIFEST_SCALE = { secs = secs, grown = grown, size = size, hold_time = hold_time }
+MANIFEST_SCALE = { secs = secs, grown = grown, size = size, hold_time = hold_time, strengthened = strengthened }
 
 -- the cursor, but not farther than 'max' from the caster
 local function reach( ctx, max )
@@ -62,7 +65,7 @@ end
 
 local function mine( ctx, t )
 	t.owner = ctx.shooter
-	t.power = ctx.power * ( 1 + 0.3 * math.min( 2, mod( ctx, "strong" ) ) )
+	t.power = ctx.power * strengthened( ctx )
 	-- The moving sculpture draws the signs alongside its element. Keep only signs actually drawn.
 	if t.shape and DICTIONARY_MANIFEST_SIGNS[t.shape] then
 		for sign, weight in pairs( ctx.spell.behaviors or {} ) do
@@ -103,7 +106,8 @@ M.spiraling_flame = function( ctx )
 		speed = speed, length = length, r = size( ctx, 8 ), reach = reach,
 		spin = mod( ctx, "whirl" ) < 0 and -1 or 1, frames = math.ceil( ( reach + length ) / speed * 60 ) + 16,
 		hidden = ctx.hidden == true } ) )
-	EntityAddComponent2( e, "LightComponent", { radius = ctx.hidden and 12 or 65, r = 255, g = 135, b = 40, fade_out_time = 0.15 } )
+	EntityAddComponent2( e, "LightComponent", { _tags = "witch_flame_light", radius = ctx.hidden and 12 or 65,
+		r = 255, g = 135, b = 40, fade_out_time = 0.15 } )
 	return { e }
 end
 
@@ -140,10 +144,10 @@ M.pyreball = function( ctx )
 		local p = effect_params( e )
 		if p.owner == ctx.shooter then
 			effect_renew_glow( e, p, ctx.glow )
-			effect_set( e, "born", 0 )
+			effect_restart( e )
 			effect_set( e, "frames", secs( ctx, 20 ) )
 			effect_set( e, "r", size( ctx, 10 ) )
-			effect_set( e, "power", ctx.power * ( 1 + 0.3 * math.min( 2, mod( ctx, "strong" ) ) ) )
+			effect_set( e, "power", ctx.power * strengthened( ctx ) )
 			effect_set( e, "hidden", ctx.hidden and 1 or 0 )
 			effect_set( e, "reveal", 1 )
 			return { e }
@@ -197,9 +201,9 @@ M.phantasm = function( ctx )
 		local p = effect_params( e )
 		if p.owner == ctx.shooter then
 			effect_renew_glow( e, p, ctx.glow )
-			effect_set( e, "born", 0 )
+			effect_restart( e )
 			effect_set( e, "frames", secs( ctx, 40 ) )
-			effect_set( e, "power", ctx.power * ( 1 + 0.3 * math.min( 2, mod( ctx, "strong" ) ) ) )
+			effect_set( e, "power", ctx.power * strengthened( ctx ) )
 			return { e }
 		end
 	end
@@ -212,8 +216,12 @@ M.snowfend = function( ctx )
 	return { spawn( "zone", "snowfend", x, y, mine( ctx, { frames = secs( ctx, 30 ), r = size( ctx, 40 ) } ) ) }
 end
 -- Renew nearby sources instead of stacking persistent particle emitters.
-local function renew_light( e, frames, ctx )
-	local p = effect_extend( e, frames )
+local function renew_light( e, params, ctx )
+	local p = effect_extend( e, params.frames )
+	if p.born and ( p.mode == "lamp" or p.mode == "carousel" ) then effect_lamp_light( e, p, params ) end
+	for _, k in ipairs( { "big", "count", "element", "height" } ) do
+		if params[k] and p[k] ~= params[k] then effect_set( e, k, params[k] ) end
+	end
 	effect_renew_glow( e, p, ctx.glow )
 	effect_set( e, "reveal", 1 )
 end
@@ -224,9 +232,8 @@ local function light_source( ctx, mode, x, y, params )
 		if p.owner == ctx.shooter and p.mode == mode and ( p.suspended or 0 ) == ( params.suspended or 0 )
 			and ( p.ancient or 0 ) == ( params.ancient or 0 ) and ( p.lantern or 0 ) == ( params.lantern or 0 )
 			and p.element == params.element then
-			renew_light( e, params.frames, ctx )
+			renew_light( e, params, ctx )
 			if mode == "leech" then
-				effect_set( e, "big", params.big )
 				if params.reflect or p.reflect then effect_set( e, "reflect", params.reflect or 0 ) end
 			end
 			if params.dy then
@@ -243,15 +250,15 @@ end
 M.floatglow = function( ctx )
 	-- The lantern flies after its caster: another cast renews it, wherever it
 	-- is, instead of lighting a second one.
+	local params = { frames = secs( ctx, 180 ), element = el( ctx, "light" ), lantern = 1, big = grown( ctx ) }
 	for _, e in ipairs( EntityGetWithTag( "witch_light_source" ) or {} ) do
 		local p = effect_params( e )
 		if p.owner == ctx.shooter and p.mode == "lamp" and p.lantern == 1 then
-			renew_light( e, secs( ctx, 180 ), ctx )
+			renew_light( e, params, ctx )
 			return { e }
 		end
 	end
-	return light_source( ctx, "lamp", ctx.x, ctx.y - 6, { frames = secs( ctx, 180 ), element = el( ctx, "light" ), lantern = 1,
-		big = grown( ctx ) } )
+	return light_source( ctx, "lamp", ctx.x, ctx.y - 6, params )
 end
 M.light_beam = function( ctx )
 	local dx, dy = fire_aim( ctx )
@@ -331,20 +338,31 @@ M.tracer = function( ctx )
 	if not target then GamePrint( "Aim Light Tracer at an item, a loose thing or an enemy to mark it" ); return {} end
 	local p = effect_params( target )
 	local group = effect_text( p.witch_fragment_group )
+	local tracers = EntityGetWithTag( "witch_light_tracer" ) or {}
 	if group == "" then
-		group = "caster:" .. tostring( ctx.shooter )
+		-- Entity IDs can change hands on load. Preserve a live legacy set only
+		-- when its saved owner key identifies this caster.
+		local key = effect_link( ctx.shooter )
+		group = "caster:" .. key
+		for _, e in ipairs( tracers ) do
+			local old = effect_params( e )
+			if old.owner_key == key and effect_text( old.group ):match( "^caster:%d+$" ) then
+				group = old.group
+				break
+			end
+		end
 		effect_set( target, "witch_fragment_group", group )
 	end
 	EntityAddTag( target, "witch_light_fragment" )
 	local ox, oy = EntityGetTransform( ctx.shooter )
-	for _, e in ipairs( EntityGetWithTag( "witch_light_tracer" ) or {} ) do
+	for _, e in ipairs( tracers ) do
 		local old = effect_params( e )
 		if old.group == group and old.owner == ctx.shooter then
 			effect_set( e, "focus", target )
 			effect_set( e, "book_dx", ctx.x - ox )
 			effect_set( e, "book_dy", ctx.y - oy )
 			if not EntityGetIsAlive( math.floor( old.source or 0 ) ) then effect_set( e, "source", target ) end
-			renew_light( e, secs( ctx, 25 ), ctx )
+			renew_light( e, { frames = secs( ctx, 25 ) }, ctx )
 			if EntityHasTag( target, "witch_light_body_marker" ) and EntityGetParent( target ) == 0 then EntityAddChild( e, target ) end
 			return { e }
 		end
@@ -370,12 +388,12 @@ M.bloom = function( ctx )
 	return { spawn( "light", "bloom", x, y, mine( ctx, params ) ) }
 end
 M.carousel = function( ctx )
+	local params = { frames = secs( ctx, 25 ), count = 6 + dictionary_extra_lights( mod( ctx, "pierce" ) ),
+		reveal = 1, element = el( ctx, "light" ), big = grown( ctx ) }
 	for _, e in ipairs( EntityGetWithTag( "witch_light_carousel" ) or {} ) do
-		if effect_params( e ).owner == ctx.shooter then renew_light( e, secs( ctx, 25 ), ctx ); return { e } end
+		if effect_params( e ).owner == ctx.shooter then renew_light( e, params, ctx ); return { e } end
 	end
-	local e = spawn( "orbit", "carousel", ctx.x, ctx.y, mine( ctx,
-		{ frames = secs( ctx, 25 ), count = 6 + 2 * math.min( 4, math.floor( mod( ctx, "pierce" ) ) ), reveal = 1, element = el( ctx, "light" ),
-		big = grown( ctx ) } ) )
+	local e = spawn( "orbit", "carousel", ctx.x, ctx.y, mine( ctx, params ) )
 	EntityAddTag( e, "witch_light_carousel" )
 	return { e }
 end
@@ -386,7 +404,7 @@ local function resonates( ctx, key ) return ctx.spell.resonance == key and not c
 -- enemies that come near
 M.orbit_ring = function( ctx, x, y )
 	return { spawn( "orbit", "ring", x or ctx.x, y or ctx.y, mine( ctx, { frames = secs( ctx, 10 ), element = el( ctx, "light" ),
-		count = 10 + 2 * math.min( 4, math.floor( mod( ctx, "pierce" ) ) ), radius = 24 * grown( ctx ),
+		count = 10 + dictionary_extra_lights( mod( ctx, "pierce" ) ), radius = 24 * grown( ctx ),
 		reflect = resonates( ctx, "halo" ) and 1 or nil, blades = resonates( ctx, "blades" ) and 1 or nil,
 		guard = resonates( ctx, "guardian" ) and 1 or nil } ) ) }
 end
@@ -436,9 +454,10 @@ M.nova = function( ctx, x, y )
 		end
 	elseif tide then
 		local material = TIDE_MATTER[element] or ( DICTIONARY_LOOKS[element] or {} ).material or "water"
-		local _, gy = ground_below( ctx.x, ctx.y - 4, 40 )
+		-- An aimed Tide rolls away from the wave's centre, including when Detection placed it.
+		local _, gy = ground_below( x, y - 4, 40 )
 		for dir = -1, 1, 2 do
-			made[#made + 1] = spawn( "mover", "wave", ctx.x + dir * 6, ( gy or ctx.y + 4 ) - 1, mine( ctx, { frames = 90, dx = dir,
+			made[#made + 1] = spawn( "mover", "wave", x + dir * 6, ( gy or y + 4 ) - 1, mine( ctx, { frames = 90, dx = dir,
 				element = element, material = material, big = size( ctx, 1 ) } ) )
 		end
 	end
@@ -604,9 +623,10 @@ M.wand = function( ctx )
 	local element = el( ctx, "water" )
 	local look = DICTIONARY_LOOKS[element] or {}
 	local frames = secs( ctx, 10 )
-	GlobalsSetValue( BUSY_VAR, tostring( ctx.frame + frames ) )
+	local e = spawn( "aura", "quill", ctx.tx, ctx.ty, mine( ctx, { frames = frames, element = element, material = look.material or "water" } ) )
+	EntityAddTag( e, "witch_water_quill" )
 	GamePrint( "The pen of " .. ( DICTIONARY_ELEMENTS[element] or DICTIONARY_ELEMENTS.water ).name:lower() .. ": hold LMB to draw" )
-	return { spawn( "aura", "quill", ctx.tx, ctx.ty, mine( ctx, { frames = frames, element = element, material = look.material or "water" } ) ) }
+	return { e }
 end
 
 ---- earth and sand ----
@@ -796,13 +816,16 @@ M.warmth_zone = function( ctx )
 	return { spawn( "zone", "warmth_zone", x, y, mine( ctx, { frames = secs( ctx, 60 ), r = size( ctx, 30 ) } ) ) }
 end
 M.disguise = function( ctx )
-	-- One cloak at a time: a new one is put on over the old, which is dropped without giving the true look back
-	-- (the new one keeps it and returns it).
+	-- The new cloak takes over restoration. The old one's removal may run after the new cast.
 	for _, old in ipairs( EntityGetWithTag( "witch_disguise" ) or {} ) do
-		if effect_params( old ).owner == ctx.shooter then EntityKill( old ) end
+		if effect_params( old ).owner == ctx.shooter then
+			EntityRemoveTag( old, "witch_disguise" )
+			EntityKill( old )
+		end
 	end
 	local e = spawn( "aura", "disguise", ctx.x, ctx.y, mine( ctx, { frames = secs( ctx, 30 ) } ) )
 	EntityAddTag( e, "witch_disguise" )
+	effect_release_on_removal( e )
 	return { e }
 end
 M.scry = function( ctx )
@@ -814,7 +837,7 @@ M.scry = function( ctx )
 			effect_bind( e, "owner", ctx.shooter )
 			effect_set( e, "tx", tx )
 			effect_set( e, "ty", ty )
-			effect_set( e, "born", 0 )
+			effect_restart( e )
 			effect_renew_glow( e, effect_params( e ), ctx.glow )
 			return { e }
 		end

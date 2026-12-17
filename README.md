@@ -10,6 +10,9 @@ sigil picks the element, the signs shape it into a shot, a wave, an orb, rain, a
 push, pull, bind, reflect or follow enemies. Sigils, forms and signs combine into more than 5,000 different seals, and
 some combinations resonate into magic of their own.
 
+Open the [illustrated Sign Dictionary](docs/dictionary.html) in a browser to follow nine sample drawings,
+look up the symbols in the book and compare the effects of different signs.
+
 ![The Spellbook in game](docs/spellbook.gif)
 
 ![Drawing and casting Flame Shot](docs/flame_shot.gif)

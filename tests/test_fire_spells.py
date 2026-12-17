@@ -232,6 +232,25 @@ class FireSpells(unittest.TestCase):
                if lua.eval("ComponentGetValue2")(c, "fog_of_war_hole")]
         self.assertEqual(len(fog), 2)
 
+    def test_flame_shot_and_spiral_only_resize_their_own_light(self):
+        from test_spiraling_flame import book_cast
+        for key in ("flame_shot", "spiraling_flame"):
+            with self.subTest(key=key):
+                lua = world_runtime()
+                g = lua.globals()
+                e = cast_page(lua, key) if key == "flame_shot" else book_cast(lua)
+                flame = g.EntityGetFirstComponent(e, "LightComponent")
+                # Legacy lights have no tags. Another light can follow the flame after loading.
+                g.ComponentRemoveTag(flame, "witch_flame_light")
+                g.effect_renew_glow(e, g.effect_params(e), 1)
+                gold = g.EntityGetFirstComponent(e, "LightComponent", "witch_ink_glow")
+                g.effect_set(e, "hidden", 1)
+                g.simulate(3)
+                self.assertEqual(200, g.ComponentGetValue2(gold, "radius"))
+                self.assertGreater(g.ComponentGetValue2(flame, "radius"), 0)
+                self.assertLessEqual(g.ComponentGetValue2(flame, "radius"), 12)
+                self.assertEqual([], list(g.W.errors.values()))
+
     def test_flame_shot_travels_straight_and_stops_at_wall(self):
         lua = world_runtime()
         freeze_enemies(lua, ((60, -40), (105, -40), (150, -40)))

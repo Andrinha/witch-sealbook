@@ -21,7 +21,7 @@ from lupa.luajit21 import LuaError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as R  # noqa: E402
-from harness import MOD, load_mod  # noqa: E402
+from harness import load_mod, read_mod_file  # noqa: E402
 
 SLOW_CLOCK = """
 clock_t, clock_step = 0, 0.001
@@ -40,7 +40,7 @@ TURN_ON = 7                      # D
 def runtime(slow=True, grimoire=False, carry_all=False):
     lua = load_mod()
     if grimoire:
-        lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/grimoire.lua"))
     if carry_all:
         lua.execute(R.CARRY_ALL)
     if slow:
@@ -483,7 +483,7 @@ class ReadingSpreadOverFrames(unittest.TestCase):
     def test_sliced_readings_read_as_at_once(self):
         # the drawings from the game, each read a few templates a frame and read in one go: the same
         lua, G = runtime(grimoire=True)
-        seals = json.load(open(os.path.join(MOD, "tests", "data", "player_seals.json"), encoding="utf-8"))
+        seals = json.loads(read_mod_file("tests/data/player_seals.json"))
         lua.execute("""
             got = {}
             BookReading.on_read = function( job, out )
@@ -556,7 +556,7 @@ class ReadingSpreadOverFrames(unittest.TestCase):
         lua.execute("function GameGetRealWorldTimeSinceStarted() return py_clock() end")
         R.open_book(G)
         lua.execute("SealRead.template_sets() seal_canon_prepare()")  # made before the first reading (BookReading.prepare)
-        seals = json.load(open(os.path.join(MOD, "tests", "data", "player_seals.json"), encoding="utf-8"))
+        seals = json.loads(read_mod_file("tests/data/player_seals.json"))
         heavy = next(e for e in seals if e["name"] == "wind and 4 turned columns")
         lua.execute("""
             function as_draft( list )

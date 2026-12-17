@@ -12,7 +12,6 @@ import os
 import sys
 import time
 import zlib
-from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import player_signs as ps  # noqa: E402
@@ -47,12 +46,11 @@ def main():
              if not want or variant in want
              for inverted in ([False, True] if args.inverted and ps.fx.invertible(lua, key) else [False])]
     started, total = time.perf_counter(), 0
-    with Pool(min(args.j, len(tasks))) as pool:
-        for (key, variant, n, _, inverted), (right, read_as, failed) in pool.imap(_work, tasks):
-            name = key + ("~" if inverted else "")
-            other = {k: v for k, v in read_as.most_common(5) if k != name}
-            print(f"  {name:12s} {variant:6s} {right:3d}/{n}  {other or ''}  {dict(failed) if failed else ''}", flush=True)
-            total += right
+    for (key, variant, n, _, inverted), (right, read_as, failed) in ps.run_trials(_work, tasks, args.j):
+        name = key + ("~" if inverted else "")
+        other = {k: v for k, v in read_as.most_common(5) if k != name}
+        print(f"  {name:12s} {variant:6s} {right:3d}/{n}  {other or ''}  {dict(failed) if failed else ''}", flush=True)
+        total += right
     print(f"  total {total}/{args.n * len(tasks)} ({100 * total / max(1, args.n * len(tasks)):.0f}%), {time.perf_counter() - started:.0f} s")
 
 

@@ -61,7 +61,7 @@ end
 -- effect_channel) it pours for as long as fire is held, towards the cursor; a scripted cast pours for p.frames the
 -- way it was aimed. Like a tipped flask it pours harder the further away the cursor is.
 MODES.pour = function( e, p, age )
-	local held = ( p.channel_book or 0 ) > 0
+	local held = p.channel_book ~= nil -- 0 is a lost book, still a held cast that must end
 	local owner, controls
 	if held then owner, controls = effect_channel( p ) else owner = effect_owner( p ) end
 	if not owner or ( not held and age >= p.frames ) then
@@ -437,12 +437,36 @@ local function body_sprite( id )
 	end
 end
 
--- the caster's arm is drawn apart from their body: it is hidden while they look like a beast
-local function show_arm( owner, shown )
-	for _, child in ipairs( EntityGetAllChildren( owner ) or {} ) do
-		if EntityHasTag( child, "player_arm_r" ) then
-			for _, sprite in ipairs( EntityGetComponent( child, "SpriteComponent" ) or {} ) do
-				ComponentSetValue2( sprite, "alpha", shown and 1 or 0 )
+-- The arm's with_item sprite can switch off or on while the cloak is worn.
+-- Save the opacity of each layer by tag, as component IDs change on load.
+local ARM, BODY = "witch_arm_alpha", "witch_borrowed_body"
+local function hide_arm( owner )
+	for _, arm in ipairs( EntityGetAllChildren( owner, "player_arm_r" ) or {} ) do
+		for i, sprite in ipairs( EntityGetComponentIncludingDisabled( arm, "SpriteComponent" ) or {} ) do
+			local tag = ARM .. i
+			ComponentAddTag( sprite, tag )
+			EntityAddComponent2( arm, "VariableStorageComponent", { name = tag, _tags = ARM,
+				value_float = ComponentGetValue2( sprite, "alpha" ) } )
+			ComponentSetValue2( sprite, "alpha", 0 )
+		end
+	end
+end
+
+local function restore_arm( owner, legacy )
+	for _, arm in ipairs( EntityGetAllChildren( owner, "player_arm_r" ) or {} ) do
+		local saved = EntityGetComponentIncludingDisabled( arm, "VariableStorageComponent", ARM ) or {}
+		for _, v in ipairs( saved ) do
+			local tag = ComponentGetValue2( v, "name" )
+			local sprite = EntityGetFirstComponentIncludingDisabled( arm, "SpriteComponent", tag )
+			if sprite then
+				ComponentSetValue2( sprite, "alpha", ComponentGetValue2( v, "value_float" ) )
+				ComponentRemoveTag( sprite, tag )
+			end
+			EntityRemoveComponent( arm, v )
+		end
+		if legacy and #saved == 0 then
+			for _, sprite in ipairs( EntityGetComponentIncludingDisabled( arm, "SpriteComponent" ) or {} ) do
+				ComponentSetValue2( sprite, "alpha", 1 )
 			end
 		end
 	end
@@ -453,54 +477,60 @@ local function wear_look( owner, beast )
 	local mine, theirs = body_sprite( owner ), body_sprite( beast )
 	local file = theirs and ComponentGetValue2( theirs, "image_file" )
 	if not mine or type( file ) ~= "string" or not file:find( "%.xml$" ) then return false end
-	if effect_text( effect_params( owner ).witch_true_sprite ) == "" then
-		effect_set( owner, "witch_true_sprite", ComponentGetValue2( mine, "image_file" ) )
-		effect_set( owner, "witch_true_offset", string.format( "%g,%g",
-			ComponentGetValue2( mine, "offset_x" ), ComponentGetValue2( mine, "offset_y" ) ) )
-	end
+	ComponentAddTag( mine, BODY )
+	effect_set( owner, "witch_true_sprite", ComponentGetValue2( mine, "image_file" ) )
+	effect_set( owner, "witch_true_offset", string.format( "%g,%g",
+		ComponentGetValue2( mine, "offset_x" ), ComponentGetValue2( mine, "offset_y" ) ) )
 	ComponentSetValue2( mine, "image_file", file )
 	ComponentSetValue2( mine, "offset_x", ComponentGetValue2( theirs, "offset_x" ) )
 	ComponentSetValue2( mine, "offset_y", ComponentGetValue2( theirs, "offset_y" ) )
 	EntityRefreshSprite( owner, mine )
-	show_arm( owner, false )
+	hide_arm( owner )
 	return true
 end
 
 -- Gives the caster their own look and kind back, if a cloak had taken them.
-local function shed_guise( owner )
+function effect_shed_guise( owner )
 	local saved = effect_params( owner )
-	local file, mine = effect_text( saved.witch_true_sprite ), body_sprite( owner )
+	local file = effect_text( saved.witch_true_sprite )
+	local tagged = EntityGetFirstComponentIncludingDisabled( owner, "SpriteComponent", BODY )
+	local mine = tagged or EntityGetFirstComponentIncludingDisabled( owner, "SpriteComponent", "character" ) or body_sprite( owner )
 	if file ~= "" and mine then
 		local ox, oy = effect_text( saved.witch_true_offset ):match( "([-%d.]+),([-%d.]+)" )
+		ComponentRemoveTag( mine, BODY )
 		ComponentSetValue2( mine, "image_file", file )
 		ComponentSetValue2( mine, "offset_x", tonumber( ox ) or 0 )
 		ComponentSetValue2( mine, "offset_y", tonumber( oy ) or 0 )
 		EntityRefreshSprite( owner, mine )
-		show_arm( owner, true )
 	end
-	effect_set( owner, "witch_true_sprite", "" )
-	local herd, genome = effect_text( saved.witch_true_herd ), EntityGetFirstComponent( owner, "GenomeDataComponent" )
-	if herd ~= "" and genome then ComponentSetValue2( genome, "herd_id", tonumber( herd ) or 0 ) end
-	effect_set( owner, "witch_true_herd", "" )
+	if file ~= "" then
+		restore_arm( owner, not tagged )
+		effect_set( owner, "witch_true_sprite", "" )
+	end
+	local herd = effect_text( saved.witch_true_herd )
+	if herd ~= "" then
+		local genome = EntityGetFirstComponentIncludingDisabled( owner, "GenomeDataComponent" )
+		if genome then ComponentSetValue2( genome, "herd_id", tonumber( herd ) or 0 ) end
+		effect_set( owner, "witch_true_herd", "" )
+	end
 end
 
 MODES.disguise = function( e, p, age )
 	local owner, x, y = effect_follow( e, p, -6 )
 	if not owner then return end
-	local genome = EntityGetFirstComponent( owner, "GenomeDataComponent" )
 	if age == 0 then
+		-- A new beast may lend only its herd. Always drop the old look first.
+		effect_shed_guise( owner )
+		local genome = EntityGetFirstComponent( owner, "GenomeDataComponent" )
 		local beast = nearest_creature( x, y, 250, owner )
 		local other = beast and EntityGetFirstComponent( beast, "GenomeDataComponent" )
 		if not genome or not other then
 			-- no one to mirror: a cloak already worn comes off
 			GamePrint( "No beast nearby whose guise you could take" )
-			shed_guise( owner )
 			EntityKill( e )
 			return
 		end
-		if effect_text( effect_params( owner ).witch_true_herd ) == "" then
-			effect_set( owner, "witch_true_herd", tostring( ComponentGetValue2( genome, "herd_id" ) ) )
-		end
+		effect_set( owner, "witch_true_herd", tostring( ComponentGetValue2( genome, "herd_id" ) ) )
 		ComponentSetValue2( genome, "herd_id", ComponentGetValue2( other, "herd_id" ) )
 		local seen = wear_look( owner, beast )
 		local name = EntityGetName( beast )
@@ -510,7 +540,8 @@ MODES.disguise = function( e, p, age )
 		return
 	end
 	if age >= p.frames then
-		shed_guise( owner )
+		effect_shed_guise( owner )
+		EntityRemoveTag( e, "witch_disguise" )
 		fx_burst( x, y, fx_color( "air", 0.9 ), 20, 50, 0.4 )
 		EntityKill( e )
 		return
@@ -734,7 +765,8 @@ MODES.quill = function( e, p, age )
 	local material = p.material ~= "" and p.material or "water"
 	local c = effect_color( p.element, 0.4 )
 	for k = 0, 4 do fx_dot( x + k * 0.8, y - k * 1.6, c, 0, 0, 0.05 ) end -- the quill's nib
-	if ComponentGetValue2( controls, "mButtonDownFire" ) then
+	if ComponentGetValue2( controls, "mButtonDownFire" ) and ComponentGetValue2( controls, "enabled" ) ~= false
+		and not ( GameIsInventoryOpen and GameIsInventoryOpen() ) then
 		local d = math.sqrt( ( x - px ) ^ 2 + ( y - py ) ^ 2 )
 		local n = math.max( 1, math.floor( d / 1.5 ) )
 		for i = 0, n do

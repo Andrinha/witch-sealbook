@@ -117,6 +117,37 @@ local function page_spell( key )
 	return page_spells[key] or nil
 end
 
+-- A saved page keeps the drawing's parameters. Use the current grimoire for the kind
+-- of magic it casts, both in the book's notes and in the held item's Lua context.
+function spell_resolve_page( spell )
+	local page = spell.named and page_spell( spell.named )
+	if page then spell.manifest, spell.shape, spell.forbidden = page.manifest, page.shape, page.forbidden or spell.forbidden end
+	return spell
+end
+
+-- On a named manifestation the smaller seals are part of the drawing.
+function spell_casts_parts( spell )
+	return not ( spell.named and spell.manifest )
+end
+
+-- The book warns for the same seals the Knights can see, including a linked or
+-- inner seal on an old page. Its own ink, if any, takes precedence over the main seal's.
+function spell_forbidden_status( spell )
+	local forbidden, visible = false, false
+	local function check( part )
+		if spell_resolve_page( part ).forbidden then
+			forbidden = true
+			if not ink_hides_seal( ink_mix( part.ink or spell.ink ) ) then visible = true end
+		end
+	end
+	check( spell )
+	if spell_casts_parts( spell ) then
+		for _, sub in ipairs( spell.subs or {} ) do check( sub ) end
+		for _, link in ipairs( spell.links or {} ) do check( link ) end
+	end
+	return forbidden, visible
+end
+
 -- The element shown by the page, the wheel and the flash. A fixed manifestation uses the
 -- grimoire's current reading even on old sheets. Keep a substituted sigil on pages that
 -- accept one. A sword can carry its element in a smaller seal (Raincleaver).
@@ -219,8 +250,9 @@ local function scale_size( projectile, k )
 	end
 end
 
-local function add_script( projectile, file, every )
-	EntityAddComponent2( projectile, "LuaComponent", { script_source_file = BEHAVIOR_SCRIPTS .. file, execute_every_n_frame = every or 1 } )
+local function add_script( projectile, file, every, tag )
+	EntityAddComponent2( projectile, "LuaComponent", { _tags = tag, script_source_file = BEHAVIOR_SCRIPTS .. file,
+		execute_every_n_frame = every or 1 } )
 end
 
 local function add_var( projectile, name, value )
@@ -312,6 +344,14 @@ local function reservoir( projectile, cells, rate )
 		num_cells_sucked_per_frame = rate } )
 end
 
+-- Pulling and a gust have independent strengths and reaches. One script applies both once per frame.
+local function radial_force( projectile, name, strength )
+	add_var( projectile, name, strength )
+	if not EntityGetFirstComponentIncludingDisabled( projectile, "LuaComponent", PULL_VAR ) then
+		add_script( projectile, "pull.lua", 1, PULL_VAR )
+	end
+end
+
 local BEHAVIORS = {
 	pierce = function( projectile )
 		local proj = EntityGetFirstComponentIncludingDisabled( projectile, "ProjectileComponent" )
@@ -350,21 +390,14 @@ local BEHAVIORS = {
 		add_var( projectile, "witch_mimic", w )
 		add_script( projectile, "mimic.lua" )
 	end,
-	pull = function( projectile, w )
-		add_var( projectile, PULL_VAR, w )
-		add_script( projectile, "pull.lua" )
-	end,
-	push = function( projectile, w )
-		add_var( projectile, PULL_VAR, -w )
-		add_script( projectile, "pull.lua" )
-	end,
+	pull = function( projectile, w ) radial_force( projectile, PULL_VAR, w ) end,
+	push = function( projectile, w ) radial_force( projectile, PULL_VAR, -w ) end,
 	-- Aeriforms Defined: a gust that throws what it hits
 	gust = function( projectile, w )
 		local proj = EntityGetFirstComponentIncludingDisabled( projectile, "ProjectileComponent" )
 		local a = A.gust( w )
 		if proj then ComponentSetValue2( proj, "knockback_force", ComponentGetValue2( proj, "knockback_force" ) + a.knock ) end
-		add_var( projectile, PULL_VAR, -a.push )
-		add_script( projectile, "pull.lua" )
+		radial_force( projectile, "witch_gust", -a.push )
 	end,
 	-- Wall Breaker: bores through rock and earth, crushing them into sand (Magma: melting them)
 	crush = function( projectile, w, spell )
@@ -563,6 +596,7 @@ local function ink_apply( ctx, nested, repeated )
 	local spell = ctx.spell
 	local shares = ink_mix( spell.ink )
 	ctx.ink = shares
+	ctx.hidden = ink_hides_seal( shares )
 	for key, share in pairs( shares ) do
 		local ink = INK_BY_KEY[key]
 		if ink.force and not repeated then
@@ -580,13 +614,13 @@ local function ink_apply( ctx, nested, repeated )
 		end
 		if ink.lifetime and not repeated then spell.lifetime = spell.lifetime + ink.lifetime * share end
 		if ink.range and not repeated then spell.range = spell.range + ink.range * share end
-		if ink.hidden and share >= INK_HIDE_SHARE then ctx.hidden = true end
 		if ink.glow then ctx.glow = math.max( ctx.glow or 0, share ) end
 		if ink.waterproof then ctx.waterproof = ( ctx.waterproof or 0 ) + share end
 	end
 	-- a wet caster's ink runs, all but the oily
-	local runs = 1 - math.min( 1, ctx.waterproof or 0 )
-	if not nested and runs > 0.05 and caster_wet( ctx.shooter ) then
+	local oil = ctx.waterproof or 0
+	if not nested and oil < INK_WATERPROOF_SHARE and caster_wet( ctx.shooter ) then
+		local runs = 1 - oil
 		local before = spell.precision
 		spell.precision = spell.precision * ( 1 - WET_RUNS * runs )
 		ctx.power = ctx.power * ( 0.5 + spell.precision ) / ( 0.5 + before )
@@ -836,6 +870,12 @@ function cast_long_shot( ctx )
 	return made
 end
 
+-- Piercing can add shots to a splash or fan, never take its own shots away. Cluster spends the signs on one big shot.
+function spell_shot_count( effect, behaviors, resonance )
+	local pierce = ( resonance and resonance.consumed.pierce ) and 0 or ( behaviors.pierce or 0 )
+	return math.max( effect.copies or 1, pierce ), pierce
+end
+
 -- A spell of an element in a form: its carriers from the hand, around the caster or at the cursor; a resonance that
 -- makes magic of its own in their place
 local function cast_form( ctx )
@@ -889,9 +929,7 @@ local function cast_form( ctx )
 	local base = math.atan2( ctx.aim_y, ctx.aim_x )
 	if at == "sky" then base = math.pi / 2 end
 	local spread = math.rad( math.max( 0, 2 + 20 * ( spell.spread - spell.focus ) + 15 * ( spell.directed and 0 or spell.tilt ) ) )
-	-- piercing signs: as many projectiles as signs (unless a resonance takes them: Cluster's one big shot)
-	local pierce = ( resonance and resonance.consumed.pierce ) and 0 or ( b.pierce or 0 )
-	local copies = math.max( effect.copies or 1, pierce )
+	local copies, pierce = spell_shot_count( effect, b, resonance )
 	local pattern = math.rad( ( effect.copies or 1 ) >= pierce and effect.pattern or 6 * pierce )
 	-- three or more signs of Expansion on the game's black hole make it a giga black hole (dictionary.lua)
 	local file = effect.file
@@ -951,8 +989,7 @@ end
 -- since the book has already paid for the whole cast.
 function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, frame, strokes, nested, repeat_power )
 	SetRandomSeed( frame + x, frame + y )
-	local page = spell.named and page_spell( spell.named )
-	if page then spell.manifest, spell.shape, spell.forbidden = page.manifest, page.shape, page.forbidden or spell.forbidden end
+	spell_resolve_page( spell )
 	local ctx = { shooter = shooter, spell = spell, x = x, y = y, aim_x = aim_x, aim_y = aim_y, tx = target_x, ty = target_y,
 		frame = frame, strokes = strokes, power = repeat_power or ( 0.5 + spell.precision ) }
 	-- the Amplification Scroll strengthens the next spells
@@ -992,7 +1029,7 @@ function cast_spell( shooter, spell, x, y, aim_x, aim_y, target_x, target_y, fra
 	-- the seals inside it and linked to it act together with it (a wiki's seal with a way of manifesting of its own is
 	-- one spell as a whole: its small seals are part of it)
 	local original = nested or ctx
-	local parts = ( spell.named and spell.manifest ) and {} or { spell.subs or {}, spell.links or {} }
+	local parts = spell_casts_parts( spell ) and { spell.subs or {}, spell.links or {} } or {}
 	for _, list in ipairs( parts ) do
 		for _, other in ipairs( list ) do
 			other.ink = other.ink or spell.ink -- drawn with the same ink
@@ -1039,7 +1076,7 @@ function spellbook_use( item, holder, controls, frame )
 		return
 	end
 	-- the quill of water (Wand of Water) draws with the button while it lasts (effects/lib.lua)
-	if book_busy( frame ) then return end
+	if book_busy( frame, holder ) then return end
 	-- the stronger the seal, the longer it recharges; the swift ink casts more often
 	local delay = seal_cast_delay( book, parse_spell_data( data ) )
 	ComponentSetValue2( next_var, "value_int", frame + delay )
@@ -1071,7 +1108,7 @@ function spellbook_use( item, holder, controls, frame )
 					if effect_params( old ).owner == holder then EntityKill( old ) end
 				end
 				EntityAddTag( e, tag )
-				effect_set( e, "channel_book", item )
+				effect_bind( e, "channel_book", item )
 				effect_set( e, "channel_spell", data )
 				if p.kind == "flame" then effect_set( e, "reveal", 1 ) end
 			end

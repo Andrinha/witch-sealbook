@@ -408,6 +408,20 @@ class InTheWorld(unittest.TestCase):
                              if c[1] == "LuaComponent"))
         self.no_errors()
 
+    def test_boomerang_keeps_its_launch_speed_from_frame_zero(self):
+        self.lua.execute("W.frame = 0")
+        self.cast("boomerang", "water")
+        shot = self.entities("bolt_water")[0]
+        g = self.lua.globals()
+        g.run_script(shot, "mods/witch_notebook/files/behaviors/boomerang.lua")
+        speed = g.effect_params(shot).witch_boomerang_speed
+        self.assertGreater(speed, 0)
+        g.ComponentSetValue2(g.EntityGetFirstComponent(shot, "VelocityComponent"), "mVelocity", 7, 0)
+        g.simulate(1)
+        self.assertEqual(0, g.effect_params(shot).witch_boomerang_born)
+        self.assertEqual(speed, g.effect_params(shot).witch_boomerang_speed)
+        self.no_errors()
+
     def test_boomerang_comes_back(self):
         self.cast("boomerang", "water")
         shot = self.entities("bolt_water")[0]
@@ -573,6 +587,23 @@ class InTheWorld(unittest.TestCase):
         waves = self.entities("witch_mover_wave")
         self.assertEqual(2, len(waves))
         self.assertEqual({-1, 1}, {int(self.lua.eval(f"effect_params( {w} ).dx")) for w in waves})
+        self.no_errors()
+
+    def test_tide_starts_both_waves_at_the_placed_seal(self):
+        g = self.lua.globals()
+        for key, target, center in (("sights", 120, 120), ("crosshair", -80, -80),
+                                    ("projection", 300, 180), ("detection", 120, 40)):
+            with self.subTest(key=key):
+                signs = FORMS["Wave"] + [("aeriform", False)] * 2 + [(key, False)]
+                spell = compiled(self.lua, tree(self.lua, ["water"], signs))
+                self.assertEqual("tide", spell.resonance)
+                self.first = g.W.next_id
+                y = g.GROUND - 8
+                g.cast_spell(g.PLAYER, spell, 0, y, 1, 0, target, y, g.W.frame, None)
+                nova, = self.entities("witch_nova_nova")
+                self.assertEqual(center, g.EntityGetTransform(nova)[0])
+                waves = self.entities("witch_mover_wave")
+                self.assertEqual([center - 6, center + 6], sorted(g.EntityGetTransform(e)[0] for e in waves))
         self.no_errors()
 
     def test_forbidden_fields(self):
@@ -744,6 +775,44 @@ class InTheWorld(unittest.TestCase):
         self.assertLess(self.lua.eval(f"effect_params( {ring} ).count"), lights)
         self.no_errors()
 
+    def test_a_guardian_fires_from_a_visible_light_even_when_the_enemy_is_at_the_center(self):
+        for offset in (0, 24, 40):
+            with self.subTest(offset=offset):
+                g = self.lua.globals()
+                g.make_world()
+                self.cast("guardian", "light")
+                ring, = self.entities("witch_orbit_ring")
+                enemy = g.ENEMIES[3]
+                x, y = g.EntityGetTransform(g.PLAYER)[:2]
+                tx, ty = x + offset, y - 6
+                g.EntitySetTransform(enemy, tx, ty - g.creature_body(enemy)[0])
+                lights = []
+                g.fx_dot = lambda px, py, *rest: lights.append((px, py))
+                g.effect_set(ring, "born", g.run_frame() - 30)
+                g.run_script(ring, "mods/witch_notebook/files/effects/run.lua")
+                shot, = self.entities("bolt_light")
+                sx, sy = g.EntityGetTransform(shot)[:2]
+                vx, vy = self.value(shot, "VelocityComponent", "mVelocity")
+                self.assertTrue(all(map(math.isfinite, (sx, sy, vx, vy))))
+                self.assertIn((sx, sy), lights)
+                self.assertGreater((tx - sx) * vx + (ty - sy) * vy, 0)
+                self.no_errors()
+
+    def test_guardian_does_not_spend_a_light_when_the_ring_is_behind_rock(self):
+        self.cast("guardian", "light")
+        ring, = self.entities("witch_orbit_ring")
+        g = self.lua.globals()
+        count = g.effect_params(ring).count
+        # A visible enemy in the same tiny pocket as the caster. Every light lies beyond a wall.
+        self.lua.execute("""
+            EntitySetTransform(ENEMIES[3], 8, GROUND - 4)
+            function RaytraceSurfaces(x, y, tx, ty) return x*x + y*y > 144 or tx*tx + ty*ty > 144 end
+        """)
+        g.effect_set(ring, "born", g.run_frame() - 30)
+        g.run_script(ring, "mods/witch_notebook/files/effects/run.lua")
+        self.assertEqual([], self.entities("bolt_light"))
+        self.assertEqual(count, g.effect_params(ring).count)
+        self.no_errors()
 
     def strike(self, file_part, enemy=1):
         """the shot ends on an enemy"""

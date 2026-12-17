@@ -134,6 +134,7 @@ local function stop_shot( id, vel, proj, frames )
 	local px, py = EntityGetTransform( id )
 	local clock = effect_spawn( "zone", "stopped", px, py, { born = run_frame(), frames = frames, vx = vx, vy = vy } )
 	EntityAddChild( id, clock )
+	effect_release_on_removal( clock )
 	pause_shot( vel, proj )
 end
 
@@ -575,13 +576,17 @@ MODES.oblivion = function( e, p, age, x, y )
 end
 
 -- Scalewolf Curse (forbidden): the creature turns into a wolf
+local WOLF_CURSE = "mods/witch_notebook/files/entities/scalewolf_curse.xml"
 MODES.wolf_curse = function( e, p, age, x, y )
 	if age == 0 then
 		local id = nearest_creature( x, y, p.r, p.owner )
 		if id and not EntityHasTag( id, "boss" ) then
 			local ex, ey = EntityGetTransform( id )
-			EntityKill( id )
-			EntityLoad( "data/entities/animals/wolf.xml", ex, ey )
+			-- A separate wolf has no original body for the Anti Scalewolf Curse to restore.
+			local current = GameGetGameEffect( id, "POLYMORPH" )
+			if not current or current == 0 or ComponentGetValue2( current, "polymorph_target" ) ~= "data/entities/animals/wolf.xml" then
+				give_effect( id, WOLF_CURSE )
+			end
 			fx_burst( ex, ey - 6, fx_color( "vacuum", 0.4 ), 40, 60, 0.7 )
 			effect_sound( "curse", ex, ey )
 		end

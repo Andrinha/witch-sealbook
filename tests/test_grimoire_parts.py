@@ -89,6 +89,20 @@ class GrimoireParts(unittest.TestCase):
         self.assertEqual((1, 2, 4), (kinds.count("sigil:fire"), kinds.count("sign:stillness"), kinds.count("sign:crosshair")))
 
 
+    def test_water_dragon_has_four_water_sigils_and_a_flower_around_the_dragon(self):
+        g = self.lua.globals()
+        parts = g.GRIMOIRE_PARTS.water_dragon.split(";")
+        # All 75 strokes inside the ring, once each, including the little drops of the Flower.
+        used, names = [], Counter()
+        for item in parts:
+            kind, key, inverted, ids = item.split(":")
+            used.extend(map(int, ids.split(",")))
+            names[kind + ":" + key] += 1
+            self.assertEqual("0", inverted, item)
+        self.assertEqual(list(range(2, len(g.grimoire_strokes(g.GRIMOIRE_BY_KEY.water_dragon)) + 1)), sorted(used))
+        self.assertEqual({"sigil:water": 4, "sigil:dragon": 1, "frame:flower": 1,
+                          "sign:convergence": 4, "sign:expansion": 4, "sign:column": 8}, names)
+
     def test_twins_round_the_ring_are_named_alike(self):
         # Glowstone Path: the two waves at its top mirror each other - the right one, torn in its strokes, is joined up
         # and named like the left one; the three lines down two diagonals are Detection (the wiki's one seal that uses
@@ -102,6 +116,75 @@ class GrimoireParts(unittest.TestCase):
 
 
 class GrimoirePageUnderTheMouse(unittest.TestCase):
+    def test_hover_uses_the_effect_of_the_sign_on_this_seal(self):
+        lua = load_mod()
+        lua.execute(R.CARRY_ALL + """
+            function BookPages.hover_note(_, text) part_text = text end
+            globals["witch_notebook.seals"] = "1"
+            globals["witch_notebook.seal_1_spell"] = "element=fire;form=ring"
+            globals["witch_notebook.seal_1_strokes"] = "90,90 96,90"
+            globals["witch_notebook.seal_1_name"] = "Test"
+        """)
+        g = lua.globals()
+        R.open_book(g)
+        st = g.BookStore.load("book")
+        st.spread = st["def"].intro // 2 + 1
+        page = g.notebook_view()[0].back
+        g.mouse[1], g.mouse[2] = page.x + 90, page.y + 90
+        for data, key, expected in (
+                ("ring;b=pierce:1", "pierce", "Piercing: more lights"),
+                ("ring;b=still:1", "stability", "Stability: lasts longer"),
+                ("column;b=pierce:1", "pierce", "Piercing: pierces"),
+                ("rain;b=homing:1", "crosshair", "Crosshair: follows enemies"),
+                ("field;b=homing:1", "crosshair", "Crosshair: at the target"),
+                ("field;b=project:1", "stillness", "Stillness: holds a wave as a field"),
+                ("dispersion;b=pull:1", "pull", "Pulling: rushes in"),
+                ("dispersion", "pierce", "Piercing: does nothing in this seal")):
+            with self.subTest(data=data, key=key):
+                seal = st.seals[1]
+                seal.spell = seal.parts_data = "element=fire;form=" + data
+                seal.parts_of = seal.strokes
+                seal.parts = lua.table_from([lua.table_from(dict(kind="sign", key=key, strokes=seal.strokes))])
+                g.part_text = None
+                g.notebook_update()
+                self.assertEqual(expected, g.part_text)
+
+    def open_learned_page(self, key):
+        lua = load_mod()
+        lua.execute(read_mod_file("files/grimoire.lua"))
+        lua.execute(R.CARRY_ALL + "said = {} function GuiText( g, x, y, text, ... ) said[#said + 1] = text end")
+        g = lua.globals()
+        g.book_learn_seal(key)
+        R.open_book(g)
+        g.buttons[900007] = True
+        g.notebook_update()
+        g.buttons[900007] = False
+        for _ in range(60):
+            g.notebook_update()
+        page = g.notebook_view()[0].back
+
+        def hover(x, y):
+            g.mouse[1], g.mouse[2] = page.x + x, page.y + y
+            lua.execute("said = {}")
+            g.notebook_update()
+            return list(g.said.values())
+
+        return hover
+
+    def test_outward_levitation_opposes_lift(self):
+        hover = self.open_learned_page("snow_walking")
+        for x, y in ((50, 50), (120, 60), (60, 120), (120, 120)):
+            self.assertIn("Levitation (facing out): opposes lift", hover(x, y))
+
+    def test_water_and_dragon_are_named_on_the_traced_page(self):
+        hover = self.open_learned_page("water_dragon")
+        for x, y in ((90, 32), (38, 89), (91, 150), (142, 88)):
+            self.assertIn("Water: the element", hover(x, y))
+        self.assertIn("Dragon: winds through the air", hover(90, 90))
+        self.assertIn("Expansion: big", hover(50, 50))
+        self.assertIn("Column: flies", hover(65, 36))
+        self.assertIn("Convergence: compresses the element", hover(88, 64))
+
     def test_the_part_under_the_mouse_is_named(self):
         lua = load_mod()
         lua.execute(read_mod_file("files/grimoire.lua"))

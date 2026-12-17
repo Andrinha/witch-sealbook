@@ -1,11 +1,13 @@
 """What each part of a wiki seal's drawing is: the book names the part under the mouse on a grimoire page or a pasted
 sheet (notebook.lua draw_parts). For a template drawing, keep each symbol with exactly the strokes that made it.
-Traced and freehand drawings use the same reading as a hand-drawn copy (seal.lua seal_parts). Both are saved in
+Traced and freehand drawings use the same reading as a hand-drawn copy (seal.lua seal_parts), unless the exact
+illustration has been annotated below. All are saved in
 files/grimoire_parts.lua - each part's kind, key, whether inverted, and the
 strokes it is drawn with (indices into grimoire_strokes( entry )).
 
     python tools/make_grimoire_parts.py      (needs: pip install lupa; run after tools/make_grimoire.py)
 """
+import hashlib
 import math
 import os
 import sys
@@ -67,12 +69,39 @@ def recipe_parts(lua, entry):
     return ";".join(out)
 
 
+# Qifrey's Water Dragon (chapter 7) has four Water sigils well outside the usual centre.
+# The drops on the modified Flower frame are separate from those sigils. Its upper triangle touches
+# the dragon and all three corners of each Expansion belong together. Index 1 is the outer ring.
+# https://witchhatatelier.telepedia.net/wiki/Qifrey%27s_Water_Dragon
+TRACED_PARTS = {
+    "water_dragon": ("5f6dd5c7ae2f6703e2253c8517b6f0217e3d36e7c8405c6ff4c46cb5ee1b21be", {
+        "sigil:water": [(3, 4, 8), (34, 39, 49), (35, 40, 50), (72, 73, 76)],
+        "sign:column": [(2, 6), (5, 7), (20, 23), (21, 25), (53, 55), (57, 58), (70, 75), (71, 74)],
+        "sign:expansion": [(9, 11, 14), (10, 12, 15), (61, 62, 63), (64, 65, 66)],
+        "sign:convergence": [(19,), (41,), (43,), (67,)],
+        "sigil:dragon": [(24, 26, 29, 30, 31, 32, 33, 36, 37, 38, 42, 47, 48, 51, 52, 54)],
+        "frame:flower": [(13, 16, 17, 18, 22, 27, 28, 44, 45, 46, 56, 59, 60, 68, 69)],
+    }),
+}
+
+
+def traced_parts(entry):
+    if entry.key not in TRACED_PARTS:
+        return None
+    expected, groups = TRACED_PARTS[entry.key]
+    if hashlib.sha256(entry.strokes.encode()).hexdigest() != expected:
+        # A new trace can reorder strokes even when the picture looks the same.
+        print(f"{entry.key}: reading new strokes (drawing differs from annotation)")
+        return None
+    return ";".join(f"{symbol}:0:{','.join(map(str, ids))}" for symbol, parts in groups.items() for ids in parts)
+
+
 def main():
     lua = harness.load_reader()
     read = lua.execute(READ)
     lines, named, marks = [], 0, 0
     for entry in lua.eval("GRIMOIRE").values():
-        text = recipe_parts(lua, entry)
+        text = recipe_parts(lua, entry) or traced_parts(entry)
         if text is None:
             text = read(entry)
         if text:

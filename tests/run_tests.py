@@ -14,7 +14,7 @@ import time
 from lupa import luajit21
 
 from harness import (MOD, DATA, STUBS, CAST_STUBS, MOD_FILES, SEAL_FILES, DOFILE, read_game_file, bare_runtime,  # noqa: F401
-                     load_mod, load_cast)
+                     load_mod, load_cast, read_mod_file)
 
 SAMPLES = 100
 
@@ -321,7 +321,7 @@ def test_carriers():
         function ModTextFileSetContent(f, c) files[f] = c end
     ''')
     for f in ["files/dictionary.lua", "files/carriers.lua"]:
-        lua.execute(open(os.path.join(MOD, f), encoding="utf-8").read())
+        lua.execute(read_mod_file(f))
     lua.eval("carriers_create")()
     files = dict(lua.eval("files").items())
     bad = [f for f, c in files.items() if "{{" in c]
@@ -620,7 +620,7 @@ def test_balance(lua):
 
 def test_wiki_seals(lua):
     """Complete seals from wha-spell-simulator's samples (drawn by hand there), scaled onto the page"""
-    samples = json.load(open(os.path.join(MOD, "tests", "data", "wha_sample_spells.json"), encoding="utf-8"))
+    samples = json.loads(read_mod_file("tests/data/wha_sample_spells.json"))
     expected = {"fire-column": "fire:column", "water-orb": "water:levitation"}
     ok = True
     for s in samples:
@@ -637,10 +637,14 @@ def test_player_seals(lua):
     """Drawings from the game that once went wrong, kept with what they must give or reject (debug_sigil.py --keep)"""
     path = os.path.join(MOD, "tests", "data", "player_seals.json")
     ok = True
-    for s in json.load(open(path, encoding="utf-8")) if os.path.exists(path) else []:
+    if not os.path.exists(path):
+        return True
+    with open(path, encoding="utf-8") as source:
+        seals = json.load(source)
+    for s in seals:
         strokes = [[tuple(map(float, p.split(","))) for p in st.split()] for st in s["strokes"]]
         if s.get("named") or s.get("grimoire"):  # the wiki's seal it must be named after (or none): only with the grimoire loaded
-            lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+            lua.execute(read_mod_file("files/grimoire.lua"))
         got, spell = run(lua, strokes)
         named = spell and spell["named"]
         if s.get("named") or s.get("grimoire"):
@@ -697,7 +701,7 @@ def test_noise_rejection(lua):
             marks.append([(x, y), (x + rng.uniform(-6, 6), y + rng.uniform(-6, 6))])
         _, spell = run(lua, clean + marks)
         if spell: accepted.append(f"cluttered sigil {seed}")
-    captured = json.load(open(os.path.join(MOD, "tests", "data", "player_seals.json"), encoding="utf-8"))
+    captured = json.loads(read_mod_file("tests/data/player_seals.json"))
     for example in captured:
         if example["name"] not in ("random strokes inside accidental ring", "random words and lines inside ring",
                                    "single continuous scribble mistaken for light", "open central loop mistaken for flicker",
@@ -981,7 +985,7 @@ def test_wiki_pages():
     the active one (its spell and its drawing go to the run's globals, the book is named after it), a section's tab
     turns to its first page, and the button brings the drawn seals back."""
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/grimoire.lua"))
     G = lua.globals()
     G.settings["witch_notebook.full_grimoire"] = True  # the setting for testing: all the wiki's seals, cast from the book
     G.notebook_on_player_spawned(1)
@@ -1393,7 +1397,7 @@ def test_open_key_setting():
         function GuiTooltip() end
         function GuiButton(g, id) return buttons[id] == true, right_buttons[id] == true end
     ''')
-    lua.execute(open(os.path.join(MOD, "settings.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("settings.lua"))
     G = lua.globals()
     setting = next(s for s in G.mod_settings.values() if s.id == "open_key")
     draw = lambda: setting.ui_fn("witch_notebook", lua.table(), False, 1, setting)
@@ -1438,7 +1442,7 @@ def test_spawn_hooks():
         function EntityLoad(f, x, y) loaded[#loaded + 1] = f; return 99 end
         function EntityAddComponent(e, t, v) added[t] = v end
     ''')
-    lua.execute(open(os.path.join(MOD, "files/potion_append.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/potion_append.lua"))
     G = lua.globals()
     for e in range(1, 2001): G.init(e)
     ink = sum(1 for m in G.materials.values() if m and m.startswith("witch_ink"))
@@ -1632,7 +1636,7 @@ def test_pull_script():
             function EntityGetInRadiusWithTag() return { 7, 5 } end
             function PhysicsApplyForceOnArea(fn) force = { fn(0, 2, 10, 0) } end
         ''')
-        lua.execute(open(os.path.join(MOD, "files", "behaviors", "pull.lua"), encoding="utf-8").read())
+        lua.execute(read_mod_file("files/behaviors/pull.lua"))
         results.append((lua.eval("vel[7][1]"), lua.eval("vel[5][1]"), lua.eval("force[3]")))
     (pull_enemy, pull_caster, pull_body), (push_enemy, _, push_body) = results
     print(f"  pull: enemy {pull_enemy:.1f}, caster {pull_caster}, body {pull_body:.1f}; push: enemy {push_enemy:.1f}, body {push_body:.1f}")
@@ -1651,7 +1655,7 @@ def spin_path(spin, speed=250, frames=90, gravity=0):
         function ComponentGetValue2(c, f) local v = values[c][f]; if type(v) == "table" then return v[1], v[2] end; return v end
         function ComponentSetValue2(c, f, a, b) if b ~= nil then values[c][f] = { a, b } else values[c][f] = a end end
     ''')
-    script = open(os.path.join(MOD, "files", "behaviors", "spin.lua"), encoding="utf-8").read()
+    script = read_mod_file("files/behaviors/spin.lua")
     vel = lua.eval("values[12]")
     vel["mVelocity"] = lua.table_from([speed, 0])
     x = y = 0.0; path = []
@@ -1732,7 +1736,7 @@ def test_ink_choice():
 def load_sheets(extra=""):
     """sheets.lua in a fresh Lua state with the list sheets_create made, as the spawning scripts have it"""
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/grimoire.lua"))
     G = lua.globals()
     rows = G.sheets_create()
     spawn = bare_runtime()
@@ -1748,7 +1752,7 @@ def load_sheets(extra=""):
         function BiomeMapGetName(x, y) return biome end
     """ + extra)
     spawn.execute(G.virtual["mods/witch_notebook/files/sheet_list.lua"])
-    spawn.execute(open(os.path.join(MOD, "files", "sheets.lua"), encoding="utf-8").read())
+    spawn.execute(read_mod_file("files/sheets.lua"))
     return G, rows, spawn
 
 
@@ -1781,7 +1785,7 @@ def test_sheets_ranking():
     expected_keys = {entry["key"] for entry in G.GRIMOIRE.values()}
     sheet_keys = {row["key"] for row in rows}
     complete = len(rows) == len(expected_keys) and sheet_keys == expected_keys
-    on_disk = open(os.path.join(MOD, "files", "sheet_list.lua"), encoding="utf-8").read() == G.virtual["mods/witch_notebook/files/sheet_list.lua"]
+    on_disk = read_mod_file("files/sheet_list.lua") == G.virtual["mods/witch_notebook/files/sheet_list.lua"]
     if not on_disk:
         print("  files/sheet_list.lua is out of date: python tools/make_sheet_list.py")
     tiers = [sum(1 for r in rows if r["tier"] == t and not r["forbidden"]) for t in range(1, 8)]
@@ -1831,7 +1835,7 @@ def test_sheet_spawns():
     S = L.globals()
     potion = S.spawnlists.potion_spawnlist
     before = potion.rnd_max
-    L.execute(open(os.path.join(MOD, "files", "spawnlist_append.lua"), encoding="utf-8").read())
+    L.execute(read_mod_file("files/spawnlist_append.lua"))
     entry = potion.spawns[1]
     L.execute("made = {}")
     entry.load_entity_func(entry, 300, 2000)
@@ -1841,7 +1845,7 @@ def test_sheet_spawns():
         opened = 0
         function drop_random_reward(x, y) opened = opened + 1; return true end
     """)
-    L.execute(open(os.path.join(MOD, "files", "chest_append.lua"), encoding="utf-8").read())
+    L.execute(read_mod_file("files/chest_append.lua"))
     L.execute("made = {}")
     for k in range(400): S.drop_random_reward(100 + k * 53, 3000 + k * 7, 1, 0, 0)
     chest = [sheet_of(S, e) for e in S.made.keys()]
@@ -1855,7 +1859,7 @@ def test_sheet_spawns():
         function spawn_chest(x, y) chests = chests + 1 end
         function spawn_items(x, y) end
     """)
-    L.execute(open(os.path.join(MOD, "files", "the_end_append.lua"), encoding="utf-8").read())
+    L.execute(read_mod_file("files/the_end_append.lua"))
     L.execute("made = {}")
     for k in range(200): S.spawn_chest(-3000 + k * 61, -6500 + k * 3)
     heaven = [sheet_of(S, e) for e in S.made.keys()]
@@ -1876,7 +1880,7 @@ def test_sheet_spawns():
             end
         end
     """)
-    L.execute(open(os.path.join(MOD, "files", "temple_append.lua"), encoding="utf-8").read())
+    L.execute(read_mod_file("files/temple_append.lua"))
     L.execute("made = {}")
     for k in range(200): S.spawn_all_shopitems(181 + k * 1013, 6300)
     shop = [dict(sheet_of(S, e), y=S.made[e]["y"]) for e in S.made.keys()]
@@ -1925,7 +1929,7 @@ def test_sheet_pickup():
     and only the learned ones (unless the setting opens all). A click on a learned seal in the grimoire doesn't make
     it active: it is there to study and redraw."""
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/grimoire.lua"))
     G = lua.globals()
     G.settings["witch_notebook.books_at_spawn"] = False
     G.notebook_on_player_spawned(1)
@@ -1942,7 +1946,7 @@ def test_sheet_pickup():
         function GameCreateCosmeticParticle() end
         function EntityKill(e) killed_sheet = e end
     """)
-    lua.execute(open(os.path.join(MOD, "files", "sheet_pickup.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/sheet_pickup.lua"))
     G.item_pickup(777, 1, "")
     pending = G.globals["witch_notebook.pending_sheets"]
     G.notebook_update()
@@ -2018,11 +2022,17 @@ def test_cast_inks():
     lua.execute("particles = 0; function GameCreateCosmeticParticle(...) particles = particles + 1 end")
     cast("element=light;form=column;precision=1;stability=1;forbidden=true;ink=clear:1", frame=300)
     hidden = G.globals["witch_notebook.knights_next"] == "0" and G.particles == 0
-    cast("element=light;form=column;precision=1;stability=1;forbidden=true", frame=400)
+    for share in (.5, .4999):
+        mix = G.ink_mix_data(lua.table(clear=share))
+        cast("element=light;form=column;precision=1;stability=1;forbidden=true;ink=" + mix, frame=400)
+        if share == .5:
+            hidden &= G.globals["witch_notebook.knights_next"] == "0" and G.particles == 0
     seen = G.globals["witch_notebook.knights_next"] != "0" and G.particles > 0
     G.wet = True
     wet = cast(steady, frame=100)
     wet_oil = cast(steady + ";ink=oil:1", frame=100)
+    threshold = cast(steady + ";ink=oil:0.95", frame=100)
+    diluted = cast(steady + ";ink=" + G.ink_mix_data(lua.table(oil=.9499)), frame=100)
     G.wet = False
     dmg = [b["damage"] for b in blood]
     mean = lambda l: sum(l) / len(l)
@@ -2034,7 +2044,9 @@ def test_cast_inks():
     return (min(dmg) > plain["damage"] * 1.15 and max(dmg) - min(dmg) > 0.2 and plain["damage"] < mean(half) < mean(dmg)
             and blood[0]["radius"] > plain["radius"] and azure["life"] > plain["life"] + 60 and gold["light"] and not plain["light"]
             and swift["speed"] > plain["speed"] * 1.3 and swift["delay"] < plain["delay"] and hidden and seen
-            and wet["damage"] < plain["damage"] and abs(wet_oil["damage"] - plain["damage"]) < 1e-6 and 1 <= (G.hurt or 0) <= 20)
+            and wet["damage"] < diluted["damage"] < plain["damage"]
+            and all(abs(result["damage"] - plain["damage"]) < 1e-6 for result in (threshold, wet_oil))
+            and 1 <= (G.hurt or 0) <= 20)
 
 
 def test_flip():
@@ -2080,7 +2092,7 @@ def test_three_books():
     ones the witch carries, B opens the one in hand. A wiki seal too great for the book doesn't awaken in it. A sheet goes into
     the book opened last if it holds the seal, one too great for their books waits until they have a book big enough."""
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/grimoire.lua"))
     lua.execute(CARRY_ALL)
     G = lua.globals()
     G.settings["witch_notebook.books_at_spawn"] = False

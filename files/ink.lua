@@ -10,6 +10,7 @@ INK_MATERIAL = "witch_ink"
 INK_FLASK = 1000     -- cells in a full flask
 INK_PER_UNIT = 0.1   -- cells spent per gui unit of line: a typical sigil costs about 65
 INK_HIDE_SHARE = 0.5 -- the share of the seal Clear Ink needs to hide it from the Knights
+INK_WATERPROOF_SHARE = 0.95 -- at most 5% of the seal may run without weakening the spell
 INK_VAR = "witch_notebook.ink" -- the ink the book draws with
 local STARTING_FLAG = "witch_notebook_starting_ink"
 local FLASK_ENTITY = "mods/witch_notebook/files/entities/potion_ink.xml"
@@ -115,10 +116,33 @@ end
 -- The dyed inks a seal is drawn with, as the book keeps them in its spell: "blood:0.62,gold:0.2" (the rest is conjuring
 -- ink), from { key = share }
 function ink_mix_data( shares )
-	local parts = {}
+	-- Save whole percentages as before. Distribute the spare points to the
+	-- largest remainders in palette order, without crossing a protection threshold.
+	local total, used, percent, rest = 0, 0, {}, {}
 	for _, ink in ipairs( INKS ) do
 		local share = shares[ink.key] or 0
-		if ink.key ~= "ink" and share >= 0.05 then parts[#parts + 1] = ink.key .. ":" .. math.floor( share * 100 + 0.5 ) / 100 end
+		if ink.key ~= "ink" and share >= 0.05 then
+			local n = math.floor( share * 100 )
+			percent[ink.key] = n
+			total, used = total + share * 100, used + n
+			local threshold = ink.hidden and INK_HIDE_SHARE or ink.waterproof and INK_WATERPROOF_SHARE
+			if not threshold or share >= threshold or n + 1 < threshold * 100 then
+				rest[ink.key] = share * 100 - n
+			end
+		end
+	end
+	for _ = used + 1, math.floor( total + 0.5 ) do
+		local best, largest = nil, 0
+		for _, ink in ipairs( INKS ) do
+			local r = rest[ink.key] or 0
+			if r > largest then best, largest = ink.key, r end
+		end
+		if not best then break end
+		percent[best], rest[best] = percent[best] + 1, nil
+	end
+	local parts = {}
+	for _, ink in ipairs( INKS ) do
+		if percent[ink.key] then parts[#parts + 1] = ink.key .. ":" .. percent[ink.key] / 100 end
 	end
 	return table.concat( parts, "," )
 end
@@ -129,6 +153,13 @@ function ink_mix( data )
 		if INK_BY_KEY[key] then shares[key] = tonumber( share ) end
 	end
 	return shares
+end
+
+function ink_hides_seal( shares )
+	for key, share in pairs( shares ) do
+		if INK_BY_KEY[key].hidden and share >= INK_HIDE_SHARE then return true end
+	end
+	return false
 end
 
 -- The page's bottle, the wheel's drop and the cast's flash show the same dye.

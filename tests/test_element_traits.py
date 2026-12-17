@@ -7,7 +7,7 @@ python tests/test_element_traits.py
 """
 import unittest
 
-from harness import WORLD_FILES, bare_world, load_mod
+from harness import WORLD_FILES, bare_world, cast_page, load_mod
 
 
 def world():
@@ -47,6 +47,26 @@ class Traits(unittest.TestCase):
 
     def no_errors(self):
         self.assertEqual([], list(self.lua.eval("W.errors").values()))
+
+    def test_wave_uses_the_dominant_damage_kind_even_if_lua_visits_it_first(self):
+        g = self.lua.globals()
+        self.lua.execute("""
+            local inflict = EntityInflictDamage
+            function EntityInflictDamage(id, amount, kind, ...)
+                if id == ENEMIES[1] then struck = kind end
+                inflict(id, amount, kind, ...)
+            end
+        """)
+        # Leave the key order alone and exchange the amounts to exercise both orders.
+        for ice, cut, expected in ((0.2, 0.6, "DAMAGE_SLICE"), (0.6, 0.2, "DAMAGE_ICE")):
+            g.make_world()
+            g.struck = None
+            g.DICTIONARY_LOOKS.crystal.damage.ice, g.DICTIONARY_LOOKS.crystal.damage.slice = ice, cut
+            g.EntitySetTransform(g.ENEMIES[1], 12, g.GROUND - 5)
+            self.shot("crystal", "dispersion")
+            g.simulate(6)
+            self.assertEqual(expected, g.struck)
+        self.no_errors()
 
     def test_airy_passes_through(self):
         wind, fire = self.shot("wind"), None
@@ -95,6 +115,24 @@ class Traits(unittest.TestCase):
         self.assertNotIn("flare", traits("light", True))
         self.assertIn("flare", traits("light", False))
         self.assertEqual(set(), set(traits("fire", False)))
+
+    def test_forbidden_glow_bursts_in_colour_without_extra_shots(self):
+        g = self.lua.globals()
+        self.first = g.W.next_id
+        cast_page(self.lua, "forbidden_glow")
+        shot = next(i for i, e in g.W.entities.items() if e.file.endswith("/bolt_flicker.xml"))
+        g.EntityKill(shot)
+        dots = []
+        g.GameCreateCosmeticParticle = lambda *args: dots.append(args)
+        g.simulate(1)
+        # Compare RGB alone so that varying opacity never counts as another hue.
+        moving = [(p[4], p[5], int(p[6]) & 0xFFFFFF) for p in dots if abs(p[4]) + abs(p[5]) > 10]
+        self.assertGreaterEqual(len({rgb for _, _, rgb in moving}), 5)
+        self.assertEqual(14, len(moving))
+        self.assertEqual(4, len({(vx > 0, vy > 0) for vx, vy, _ in moving}))
+        self.assertEqual(g.TRAIT_AMOUNTS.sparks, self.made("splash_flicker"))
+        self.assertEqual(1, self.made("witch_trait_flare"))
+        self.no_errors()
 
     def test_smoke_blinds_whoever_is_in_it(self):
         self.lua.execute('''

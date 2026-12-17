@@ -72,7 +72,8 @@ end
 
 
 def read_records(path):
-    text = open(path, encoding="utf-8", errors="replace").read()
+    with open(path, encoding="utf-8", errors="replace") as source:
+        text = source.read()
     records = {}
     for m in RECORD.finditer(html.unescape(text)):
         n = int(m.group(1))
@@ -94,14 +95,14 @@ def load_lua():
     lua = t.luajit21.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(t.STUBS)
     for f in ["files/templates.lua", "files/dictionary.lua", "files/sigils.lua", "files/recognizer.lua"] + t.SEAL_FILES:
-        src = open(os.path.join(t.MOD, f), encoding="utf-8").read()
+        src = t.read_mod_file(f)
         if f == "files/seal.lua":
             for name in ["find_ring", "bbox", "group_strokes", "template_sets", "rotate", "recognize_symbol"]:
                 src = src.replace("local function " + name, "function " + name)
             src += SEAL_DEBUG
         lua.execute(src)
     # the wiki's pages too: a drawing is named after one of them, as in the game
-    lua.execute(open(os.path.join(t.MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(t.read_mod_file("files/grimoire.lua"))
     return lua
 
 
@@ -201,14 +202,18 @@ def main():
         render(rec, args.png)
     if args.keep:
         path = os.path.join(t.MOD, "tests", "data", "player_seals.json")
-        kept = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else []
+        kept = []
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as source:
+                kept = json.load(source)
         name, expected, behaviors = args.keep[0], args.keep[1], args.keep[2:]
         kept.append({"name": name, "expected": expected, "behaviors": behaviors,
                      "strokes": [" ".join(f"{x:.1f},{y:.1f}" for x, y in st) for st in rec["strokes"]]})
         if args.named:
             kept[-1]["named"] = None if args.named == "none" else args.named
             kept[-1]["grimoire"] = True
-        json.dump(kept, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        with open(path, "w", encoding="utf-8") as target:
+            json.dump(kept, target, ensure_ascii=False, indent=1)
         print(f"  kept as a test: '{name}' -> {expected} {behaviors} ({len(kept)} in {path})")
 
 

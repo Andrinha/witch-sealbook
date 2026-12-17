@@ -81,11 +81,7 @@ MODES.nova = function( e, p, age, x, y )
 		if d >= lo and not effect_has_target( hit, id ) then
 			hit[effect_link( id )] = true
 			struck = true
-			local kind = "DAMAGE_PROJECTILE"
-			for k, v in pairs( look.damage or {} ) do
-				if v > 0 then kind = ( { fire = "DAMAGE_FIRE", ice = "DAMAGE_ICE", slice = "DAMAGE_SLICE", electricity = "DAMAGE_ELECTRICITY",
-					explosion = "DAMAGE_EXPLOSION" } )[k] or kind end
-			end
+			local kind = effect_damage_kind( p.element )
 			seal_damage( id, ( p.damage or ( 0.3 + 0.25 * ( p.force or 0 ) ) ) * ( p.power or 1 ), kind, p.owner, x, y )
 			if look.status and look.status ~= "" then give_effect( id, look.status ) end
 			if p.chill == 1 then give_effect( id, MISC .. "effect_frozen_short.xml" ) end
@@ -113,9 +109,6 @@ end
 -- way they turn; columns stab it straight ahead; a seal with neither cuts a wide arc through the aim. However it
 -- moves, the edge alone cuts: whoever it passes over this tick is struck, once a stroke, with the cut of the conjured
 -- steel and the element's own touch - the kinds of damage, the status and the throw its carriers carry it with.
--- the element's damage, as EntityInflictDamage names its kinds
-local BLADE_KINDS = { fire = "DAMAGE_FIRE", ice = "DAMAGE_ICE", slice = "DAMAGE_SLICE",
-	electricity = "DAMAGE_ELECTRICITY", explosion = "DAMAGE_EXPLOSION", projectile = "DAMAGE_PROJECTILE" }
 
 -- Accelerate through the middle of a cut, with a brief wind-up and follow-through.
 local function blade_pose( style, base, radius, turn, t )
@@ -203,7 +196,7 @@ MODES.slash = function( e, p, age )
 			local slice = math.max( 0.1, 0.35 + 0.2 * ( p.force or 0 ) )
 			for kind, amount in pairs( look.damage or {} ) do
 				if kind == "slice" then slice = slice + amount
-				elseif amount > 0 then seal_damage( id, amount * power, BLADE_KINDS[kind], owner, ex, ey ) end
+				elseif amount > 0 then seal_damage( id, amount * power, DICTIONARY_DAMAGE_TYPES[kind], owner, ex, ey ) end
 			end
 			seal_damage( id, slice * power, "DAMAGE_SLICE", owner, ex, ey )
 			if look.status and look.status ~= "" then give_effect( id, look.status ) end

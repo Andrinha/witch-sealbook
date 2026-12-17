@@ -23,7 +23,8 @@ def main():
         for f in files:
             if f.endswith(".xml") and f != "materials.xml":
                 path = os.path.join(root, f)
-                text = open(path, encoding="utf-8").read()
+                with open(path, encoding="utf-8") as source:
+                    text = source.read()
                 if "{{" in text:  # a template filled at init: the tests check the filled copies
                     continue
                 count += 1

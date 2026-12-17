@@ -1,0 +1,6 @@
+<Entity name="witch_scalewolf_curse">
+	<!-- Lasts until the counterspell ends the transformation. Noita keeps the original creature. -->
+	<InheritTransformComponent />
+	<GameEffectComponent effect="POLYMORPH" frames="-1" disable_movement="0"
+		polymorph_target="data/entities/animals/wolf.xml" />
+</Entity>

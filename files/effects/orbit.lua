@@ -41,9 +41,22 @@ MODES.carousel = function( e, p, age )
 		function() end )
 	if owner and age == 0 then
 		effect_sound( "magic", EntityGetTransform( e ) )
-		local c = element == "light" and { 255, 230, 170 } or DICTIONARY_ELEMENTS[element].color
-		EntityAddComponent2( e, "LightComponent", { radius = math.floor( 90 * big ), r = c[1], g = c[2], b = c[3], fade_out_time = 1 } )
+		effect_lamp_light( e, p )
 	end
+end
+
+-- Fire from a light on the drawn ellipse. Projecting the enemy onto a circle gives no direction at
+-- the centre, and can put the shot right on its target or in the rock behind it.
+local function guardian_origin( lights, x, y, tx, ty )
+	local nearest, sx, sy
+	for _, light in ipairs( lights ) do
+		local d = ( light.x - tx ) ^ 2 + ( light.y - ty ) ^ 2
+		if d >= 1 and ( not nearest or d < nearest ) and not RaytraceSurfaces( x, y, light.x, light.y )
+			and not RaytraceSurfaces( light.x, light.y, tx, ty ) then
+			nearest, sx, sy = d, light.x, light.y
+		end
+	end
+	return sx, sy
 end
 
 -- a ring of the element round the caster: it strikes what it touches; water puts out fire on the caster. Its resonances
@@ -52,8 +65,10 @@ end
 MODES.ring = function( e, p, age )
 	local look = DICTIONARY_LOOKS[p.element] or {}
 	local blades = p.blades == 1
+	local lights = p.guard == 1 and age >= 20 and age % RESONANCE_AMOUNTS.guardian().every == 0 and {} or nil
 	local owner = circle( e, p, age, p.count or 10, function( i, age ) return p.radius or 24 end,
 		function( px, py, a, i )
+			if lights then lights[#lights + 1] = { x = px, y = py } end
 			if blades then
 				-- a blade along the ring, its middle bright
 				for k = -1, 1 do
@@ -77,7 +92,7 @@ MODES.ring = function( e, p, age )
 			push_from( id, px, py, 60 )
 		end )
 	if owner and age == 0 then effect_sound( "magic", EntityGetTransform( e ) ) end -- the lights ring in
-	if owner and p.guard == 1 and age >= 20 and age % RESONANCE_AMOUNTS.guardian().every == 0 and ( p.count or 0 ) > 0 then
+	if owner and lights and ( p.count or 0 ) > 0 then
 		local x, y = EntityGetTransform( e )
 		local reach = RESONANCE_AMOUNTS.guardian().reach
 		local best_d, bx, by
@@ -87,10 +102,10 @@ MODES.ring = function( e, p, age )
 			local d = ( ex - x ) ^ 2 + ( ey - y ) ^ 2
 			if ( not best_d or d < best_d ) and not RaytraceSurfaces( x, y, ex, ey ) then best_d, bx, by = d, ex, ey end
 		end
-		if best_d then
+		local sx, sy
+		if best_d then sx, sy = guardian_origin( lights, x, y, bx, by ) end
+		if sx then
 			local look = DICTIONARY_LOOKS[p.element] and p.element or "light"
-			local r = p.radius or 24
-			local sx, sy = x + ( bx - x ) / math.sqrt( best_d ) * r, y + ( by - y ) / math.sqrt( best_d ) * r
 			local shot = EntityLoad( carrier_file( look, "bolt" ), sx, sy )
 			GameShootProjectile( owner, sx, sy, bx, by, shot, true )
 			p.count = p.count - 1

@@ -12,14 +12,14 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as R  # noqa: E402
 import test_marks as T  # noqa: E402
-from harness import MOD, load_mod  # noqa: E402
+from harness import load_mod, read_mod_file  # noqa: E402
 
 EDIT_LEFT, EDIT_RIGHT, RETRY = 900300, 900301, 900098  # notebook.lua BUTTON
 
 
 def book_with_three_seals():
     lua = load_mod()
-    lua.execute(open(os.path.join(MOD, "files", "grimoire.lua"), encoding="utf-8").read())
+    lua.execute(read_mod_file("files/grimoire.lua"))
     lua.execute(R.CARRY_ALL)
     G = lua.globals()
     R.open_book(G)
@@ -148,6 +148,40 @@ class KeptPages(unittest.TestCase):
         R.click(G, view.back.x + 90, view.back.y + 90)
         self.assertEqual("pyreball", st.seals[st.active].sheet)
         self.assertEqual(3, len(st.seals))
+
+    def test_dragging_from_a_pasted_sheet_cannot_draw_or_erase_next_door(self):
+        lua = load_mod()
+        lua.execute('dofile_once("mods/witch_notebook/files/grimoire.lua")')
+        g = lua.globals()
+        g.book_set_owned("book")
+        g.globals["witch_notebook.pending_sheets"] = "flame_shot:blood;"
+        R.open_book(g, to_blank=False)
+        view, _ = g.notebook_view()
+        st = g.BookStore.load("book")
+
+        def drag(button):
+            down, pressed = button + "_down", button + "_just_down"
+            g.mouse[1], g.mouse[2] = view.back.x + 90, view.back.y + 90
+            g[down] = g[pressed] = True
+            g.notebook_update()
+            g[pressed] = False
+            for x in (45, 80):
+                g.mouse[1] = view.front.x + x
+                g.notebook_update()
+            g[down] = False
+            g.notebook_update()
+
+        ink = g.flask.witch_ink
+        drag("left")
+        self.assertEqual((1, 1, ink), (st.active, len(st.seals), g.flask.witch_ink))
+        R.draw_on_blank(g, [[(30, 90), (100, 90)]])
+        before = g.globals["witch_notebook.seal_2_strokes"]
+        self.assertTrue(before)
+        drag("right")
+        self.assertEqual(before, g.globals["witch_notebook.seal_2_strokes"])
+        R.press_button(g, 900009)  # Erase with the left button
+        drag("left")
+        self.assertEqual(before, g.globals["witch_notebook.seal_2_strokes"])
 
     def test_a_seal_awakened_again_keeps_the_pages_after_it(self):
         _, G = book_with_three_seals()

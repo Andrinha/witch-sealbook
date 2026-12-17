@@ -292,6 +292,15 @@ class Wheel(unittest.TestCase):
         self.assertIn("Rain Stitch", g.texts.values())
         self.assertEqual(saved_name, page.name)
 
+    def test_wheel_checks_saved_inner_spells_and_ignores_decorative_circles(self):
+        _, g = stocked()
+        pages = g.BookStore.load("book").seals
+        pages[1].spell = "element=water;form=column&sub:element=light;named=petrification"
+        pages[2].spell = "element=water;named=water_dragon&sub:element=fire;forbidden=true"
+        wheel = hold(g)
+        self.assertTrue(wheel.slots[1].forbidden)
+        self.assertFalse(wheel.slots[2].forbidden)
+
     def test_release_uses_real_page_and_keeps_spread_and_ink(self):
         _, g = stocked()
         st = g.BookStore.load("book")
@@ -1117,7 +1126,21 @@ class Wheel(unittest.TestCase):
         self.assertIsNotNone(g.notebook_view())
         self.assertNotIn("hold [B]", g.component_values.ui_description)
 
-    def test_held_item_cannot_fire_on_wheel_press_or_while_controls_are_off(self):
+    def test_inventory_cannot_consume_the_first_book_opening(self):
+        _, g = runtime()
+        key = g.book_var("book", "opened")
+        g.controls_enabled = True
+        g.inventory = True
+        R.toggle_book(g)
+        self.assertIsNone(g.notebook_view())
+        self.assertEqual("", g.GlobalsGetValue(key, ""))
+        self.assertTrue(g.controls_enabled)
+        g.inventory = False
+        R.toggle_book(g)
+        self.assertIsNotNone(g.notebook_view())
+        self.assertEqual("1", g.GlobalsGetValue(key, ""))
+
+    def test_held_item_cannot_fire_when_opening_the_book_or_wheel_or_with_controls_off(self):
         lua = load_cast()
         g = lua.globals()
         g.item = g.make_book("element=fire;form=column;precision=1;stability=1")
@@ -1126,18 +1149,33 @@ class Wheel(unittest.TestCase):
             function GetUpdatedEntityID() return item end
             function EntityGetRootEntity() return holder end
             function GameGetFrameNum() return 100 end
-            function ModSettingGet() return nil end
+            bindings = {}
+            function ModSettingGet(k) return bindings[k] end
             function InputIsKeyJustDown(k) return k == pressed end
+            function InputIsMouseButtonJustDown(b) return b == 2 and right_click end
+            function GameIsInventoryOpen() return inventory end
             ComponentSetValue2(controls, "mButtonFrameFire", 100)
             function fire() dofile("mods/witch_notebook/files/spellbook.lua") end
         """)
-        g.pressed = KEY
-        g.fire()
+        for key in (KEY, 5, 25):
+            if key == 25:
+                g.bindings[PREFIX + "open_key"] = g.bindings[PREFIX + "wheel_key"] = key
+            g.pressed = key
+            g.fire()
+            self.assertEqual(0, len(g.shots), key)
         g.pressed = None
+        g.right_click = True
+        g.fire()
+        self.assertEqual(0, len(g.shots))
+        g.right_click, g.inventory = False, True
+        g.fire()
+        self.assertEqual(0, len(g.shots))
+        g.inventory = False
         g.ComponentSetValue2(g.controls, "enabled", False)
         g.fire()
         self.assertEqual(0, len(g.shots))
         g.ComponentSetValue2(g.controls, "enabled", True)
+        g.right_click, g.bindings[PREFIX + "open_rmb"] = True, False
         g.fire()
         self.assertGreater(len(g.shots), 0)
 

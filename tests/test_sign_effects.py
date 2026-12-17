@@ -215,6 +215,48 @@ class InTheWorld(unittest.TestCase):
     def no_errors(self):
         self.assertEqual([], list(self.lua.eval("W.errors").values()))
 
+    def test_a_gust_does_not_replace_pulling_or_double_itself(self):
+        def forces(signs, distance):
+            self.cast("element=water;form=column;b=thrust:1," + signs)
+            g = self.lua.globals()
+            g.SHOT, g.DISTANCE = self.entity_with("ProjectileComponent"), distance
+            return self.lua.execute("""
+                local x, y = EntityGetTransform(SHOT)
+                local id, box = ENEMIES[1], 0
+                EntitySetTransform(id, x + DISTANCE, y)
+                local char = EntityGetFirstComponent(id, "CharacterDataComponent")
+                ComponentSetValue2(char, "mVelocity", 0, 0)
+                function PhysicsApplyForceOnArea(fn, ignore, x0, y0, x1, y1)
+                    if x + DISTANCE <= x1 then
+                        local _, _, fx = fn(123, 1.5, x + DISTANCE, y)
+                        box = box + fx
+                    end
+                end
+                for _, c in ipairs(EntityGetComponent(SHOT, "LuaComponent") or {}) do
+                    local path = ComponentGetValue2(c, "script_source_file")
+                    if path and path:find("pull.lua", 1, true) then run_script(SHOT, path) end
+                end
+                return ComponentGetValue2(char, "mVelocity"), box
+            """)
+
+        # A gust pushes out to 52.5 px. The stronger pull or push reaches 77.5 px.
+        for distance in (30, 65):
+            gust = forces("gust:1", distance)
+            pull = forces("pull:1.5", distance)
+            push = forces("push:1.5", distance)
+            both = forces("pull:1.5,gust:1", distance)
+            outward = forces("push:1.5,gust:1", distance)
+            for i in range(2):
+                self.assertLess(pull[i], 0)
+                self.assertGreater(push[i], 0)
+                if distance == 30:
+                    self.assertGreater(gust[i], 0)
+                else:
+                    self.assertEqual(gust[i], 0)
+                self.assertAlmostEqual(pull[i] + gust[i], both[i])
+                self.assertAlmostEqual(push[i] + gust[i], outward[i])
+        self.no_errors()
+
     def test_asymmetric_push_survives_saving_and_casting(self):
         g = self.lua.globals()
         data = "element=water;form=column;tilt=0.5;push_x=0.3;push_y=-0.4"

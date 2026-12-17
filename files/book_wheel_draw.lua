@@ -270,7 +270,7 @@ local function prepare( slot )
 	local resonance = not slot.spell.named and RESONANCE_BY_KEY[slot.spell.resonance]
 	slot.title = resonance and resonance_title( resonance, slot.spell.element ) or page.name
 	local entry = GRIMOIRE_BY_KEY and GRIMOIRE_BY_KEY[slot.spell.named]
-	slot.forbidden = page.spell:find( "forbidden=true", 1, true ) or ( entry and sheet_entry_forbidden( entry ) )
+	slot.forbidden = spell_forbidden_status( slot.spell ) or ( entry and sheet_entry_forbidden( entry ) )
 		or ( resonance and resonance.forbidden )
 	if slot.forbidden then slot.title = "Forbidden - " .. slot.title end
 	local element = spell_display_element( slot.spell )

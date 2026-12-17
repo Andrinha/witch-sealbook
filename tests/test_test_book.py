@@ -141,11 +141,161 @@ class Notes(unittest.TestCase):
         cls.mod = load_mod()
         cls.pages = list(cls.mod.eval("TestBook.pages()").values())
 
+    def test_carousel_gains_two_lights_per_piercing_sign_up_to_eight(self):
+        for n in (1, 3, 5):
+            notes = self.mod.globals().spell_notes(f"element=light;form=levitation;manifest=carousel;b=pierce:{n}")
+            self.assertIn(f"Piercing: adds {min(8, n * 2)} lights", [line.text for line in notes.values()])
+
     def test_native_orbs_describe_their_actual_origin(self):
         for element in ("vacuum", "beam", "thunder", "ball_lightning"):
             page = f"element={element};form=levitation;b=float:1"
             for flag, text in ((";floats=true", "hangs before you"), ("", "flies from the hand")):
                 self.assertIn(text, self.mod.eval("spell_notes")(page + flag)[1].text, element)
+
+    def test_wave_notes_describe_where_the_wave_starts_and_which_way_it_runs(self):
+        notes = self.mod.eval("spell_notes")
+        for signs, phrase in (("", "from you"), ("aim:1", "from the cursor"), ("sense:1", "from the nearest enemy"),
+                              ("pull:1", "in towards you"), ("pull:1,project:1", "in towards the cursor")):
+            title = notes("element=water;form=dispersion;b=" + signs)[1].text
+            self.assertIn(phrase, title)
+            if "from you" != phrase:
+                self.assertNotIn("from you", title)
+        shock = notes("element=shockwave;form=burst")[1].text
+        self.assertIn("damage", shock)
+        self.assertNotIn("harms nothing", shock)
+
+    def test_detection_moves_a_rain_of_shots_without_turning_it_into_a_cloud(self):
+        g = self.mod.globals()
+        sky = "element=wind;form=rain;b=sense:1,homing:1"
+        self.assertEqual(7, g.spell_numbers(sky).shots)
+        told = " ".join(line.text for line in g.spell_notes(sky).values())
+        self.assertIn("above the nearest enemy", told)
+        self.assertIn("turns towards enemies", told)
+        self.assertNotIn("A cloud", told)
+        self.assertIn("A cloud over the nearest enemy", g.spell_notes("element=water;form=rain;b=sense:1")[1].text)
+
+    def test_wave_and_ring_signs_use_their_own_scaling(self):
+        notes = self.mod.eval("spell_notes")
+        for form in ("dispersion", "ring"):
+            for key, factor in (("grow", "x1.7"), ("shrink", "x0.59")):
+                page = f"element=fire;form={form};b={key}:3,strong:6"
+                signs = " ".join(line.text for line in notes(page).values() if line.kind == "sign")
+                self.assertIn(factor, signs)
+                self.assertIn("hits x1.6", signs)
+                self.assertNotIn("lasts", signs)
+        field = notes("element=fire;form=field;b=grow:2,strong:1")
+        signs = " ".join(line.text for line in field.values() if line.kind == "sign")
+        self.assertIn("bigger, x2.0", signs)
+        self.assertIn("hits x1.3, lasts x1.25", signs)
+
+    def test_piercing_describes_the_actual_number_of_shots(self):
+        for form, count, text in (("burst", 1, "3 shots at once"), ("column", 1, "the shot passes"),
+                                  ("burst", 5, "5 shots at once")):
+            page = f"element=earth;form={form};b=pierce:{count}"
+            notes = self.mod.eval("spell_notes")(page)
+            self.assertIn(text, " ".join(line.text for line in notes.values() if line.kind == "sign"))
+
+    def test_aimed_effects_describe_detection_priority_and_rampart_origin(self):
+        notes = self.mod.eval("spell_notes")
+        for carrier in ("field", "dispersion"):
+            for aim in ("aim", "homing", "project"):
+                page = f"element=water;form={carrier};b=sense:1,{aim}:1"
+                lines = notes(page)
+                self.assertIn("nearest enemy", lines[1].text)
+                self.assertIn("at the cursor if no enemy is in reach", " ".join(line.text for line in lines.values()))
+        for form in ("rain", "burst"):
+            self.assertIn("nearest enemy", notes(f"element=thunder;form={form};b=sense:1")[1].text)
+        rampart = notes("element=earth;form=dispersion;resonance=rampart;b=aim:1,solid:1")
+        self.assertIn("wave's center", " ".join(line.text for line in rampart.values()))
+
+    def test_blade_dance_cuts_without_applying_the_rings_elemental_status(self):
+        def told(extra):
+            page = "element=fire;form=ring" + extra
+            return " ".join(line.text for line in self.mod.eval("spell_notes")(page).values())
+
+        self.assertIn("sets on fire", told(""))
+        blades = told(";resonance=blades;b=point:1")
+        self.assertIn("slice damage", blades)
+        self.assertNotIn("sets on fire", blades)
+
+    def test_notes_distinguish_direct_damage_from_material_rain(self):
+        def told(element, form):
+            return " ".join(line.text for line in self.mod.globals().spell_notes(f"element={element};form={form}").values())
+
+        for form in ("field", "dispersion"):
+            self.assertIn("slice damage", told("crystal", form))
+            self.assertNotIn("ice+slice", told("crystal", form))
+        self.assertIn("ice+slice damage", told("crystal", "column"))
+        self.assertNotIn("knocks back", told("wind", "field"))
+        self.assertNotIn("projectile damage", told("water", "rain"))
+        self.assertIn("projectile damage", told("wind", "rain"))
+        self.assertIn("soil", told("earth", "rain"))
+
+    def test_named_seals_describe_only_the_magic_the_page_casts(self):
+        g = self.mod.globals()
+        self.mod.execute('dofile_once("mods/witch_notebook/files/grimoire.lua")')
+
+        def told(data):
+            return " ".join(line.text for line in g.spell_notes(data).values())
+
+        heal = g.GRIMOIRE_BY_KEY.healingcraft.spell
+        self.assertNotIn("Purification:", told(heal))
+        pouch = g.GRIMOIRE_BY_KEY.pouch_guidance.spell
+        self.assertNotIn("Inside it,", told(pouch))
+        self.assertNotIn("Cooling:", told(pouch))
+        self.assertNotIn("Linked,", told(g.GRIMOIRE_BY_KEY.boilfire_dragon.spell))
+        dragon = g.GRIMOIRE_BY_KEY.water_dragon.spell
+        self.assertNotIn("Purification:", told(dragon))
+        self.assertIn("lasts longer", told(dragon))
+        # A player can still add a working sign, including to a page from an earlier version.
+        old = "element=crystal;form=column;named=water_dragon;b=grow:2,purify:2"
+        self.assertIn("Expansion:", told(old))
+        self.assertNotIn("Purification:", told(old))
+        self.assertIsNone(g.spell_numbers(old).hit)
+        free = "element=water;form=column;b=purify:1&sub:element=wind&link:element=fire"
+        for phrase in ("Inside it,", "Linked,", "Purification:"):
+            self.assertIn(phrase, told(free))
+
+    def test_swift_ink_notes_give_the_actual_delay_for_each_book(self):
+        g = self.mod.globals()
+        for key in ("book", "tome", "quire"):
+            for form in ("column", "field"):
+                page = "element=fire;form=" + form + ";ink=swift:1"
+                book = g.BOOKS[key]
+                frames = g.seal_cast_delay(book, g.parse_spell_data(page))
+                text = " ".join(line.text for line in g.spell_notes(page, None, book).values())
+                self.assertIn(f"Recharges in {frames / 60:.2f} s", text)
+                self.assertNotIn("beyond the book", text)
+
+    def test_forbidden_warning_follows_the_cast_and_the_ink_of_each_seal(self):
+        g = self.mod.globals()
+        def lines(data):
+            return list(g.spell_notes(data).values())
+
+        free = "element=fire;form=column"
+        marked = free + ";glaives=2;forbidden=true"
+        frenzy = "element=fire;form=field;resonance=frenzy;b=strong:1;forbidden=true"
+        for data in (marked, frenzy, "element=ice;named=healingcraft", "element=smoke;named=memory_erasure",
+                     "element=stone;named=petrification"):
+            for share in (.49, .5):
+                with self.subTest(data=data, share=share):
+                    notes = lines(f"{data};ink=clear:{share}")
+                    warning = [line.text for line in notes if line.kind == "warning"]
+                    self.assertEqual(1, len(warning))
+                    self.assertIn("Forbidden", warning[0])
+                    self.assertIn("Knights Moralis", warning[0])
+                    self.assertEqual(share >= .5, "hidden" in warning[0])
+                    if share >= .5:
+                        self.assertNotIn("will come", " ".join(line.text for line in notes))
+                        self.assertNotIn("come for it", " ".join(line.text for line in notes))
+        for tag in ("sub", "link"):
+            nested = f"&{tag}:element=light;named=petrification"
+            for base, hidden in ((free, False), (free + ";ink=clear:1", True)):
+                warning = [line.text for line in lines(base + nested) if line.kind == "warning"]
+                self.assertEqual(1, len(warning))
+                self.assertEqual(hidden, "hidden" in warning[0])
+            self.assertFalse(any(line.kind == "warning" for line in lines("element=light;named=carousel" + nested)))
+        self.assertFalse(any(line.kind == "warning" for line in lines(free)))
 
     def test_mixed_ink_notes_tell_when_the_knights_can_see_a_seal(self):
         notes = self.mod.eval("spell_notes")
@@ -158,7 +308,22 @@ class Notes(unittest.TestCase):
         self.assertIn("hides the seal from the Knights", told("clear:0.5"))
         self.assertIn("reduces the loss", told("oil:0.2"))
         self.assertIn("Oil Ink (97%)", told("oil:0.97"))
+        self.assertIn("does not run", told("oil:0.95"))
         self.assertNotIn("twice", told("blood:0.6,azure:0.4"))
+
+    def test_rounding_ink_shares_keeps_the_total_and_cannot_unlock_protection(self):
+        g = self.mod.globals()
+        def saved(**shares):
+            return dict(g.ink_mix(g.ink_mix_data(self.mod.table(**shares))))
+
+        self.assertLess(saved(clear=.4999)["clear"], .5)
+        self.assertEqual(.5, saved(clear=.5)["clear"])
+        self.assertLess(saved(oil=.9499)["oil"], .95)
+        self.assertEqual(.95, saved(oil=.95)["oil"])
+        for mix in (saved(clear=.498, gold=.502), saved(blood=.335, azure=.335, swift=.33),
+                    saved(azure=1/3, gold=1/3, swift=1/3)):
+            self.assertAlmostEqual(1, sum(mix.values()), msg=mix)
+        self.assertEqual({"gold": .6}, saved(ink=.36, gold=.6, clear=.04))
 
     def test_every_page_tells_its_sign(self):
         notes = self.mod.eval("TestBook.notes")

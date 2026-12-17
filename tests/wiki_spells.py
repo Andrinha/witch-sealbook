@@ -362,7 +362,8 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 count();
 </script></body></html>
 '''
-    open(SHEET, "w", encoding="utf-8").write(doc)
+    with open(SHEET, "w", encoding="utf-8") as target:
+        target.write(doc)
 
 
 def main():

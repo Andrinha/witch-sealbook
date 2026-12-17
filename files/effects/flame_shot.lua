@@ -299,8 +299,7 @@ function S.update( e, p, age, x, y, profile )
 		return
 	end
 	effect_fire_loop( e, total > 0 )
-	local lights = EntityGetComponent( e, "LightComponent" ) or {}
-	local light = lights[#lights]
+	local light = effect_find_light( e, "witch_flame_light", 255, 145, 45 )
 	if light then
 		ComponentSetValue2( light, "update_properties", true )
 		ComponentSetValue2( light, "radius", ( p.hidden == 1 and 12 or 80 ) * math.min( 1, math.sqrt( total / 25 ) ) )

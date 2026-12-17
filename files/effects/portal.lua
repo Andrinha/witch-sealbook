@@ -2,20 +2,22 @@
 -- Handheld Windowway's small pair that projectiles fly through; the Doorknob's door back to a remembered place.
 
 local MODES = {}
-PORTAL_COOLDOWN = PORTAL_COOLDOWN or {}
-local swept = -60
 
--- All windows share this VM. Forget old travelers even when nothing else
--- comes through a particular window, especially short-lived projectiles.
-local function portal_frame()
-	local now = GameGetFrameNum()
-	if now - swept >= 60 or now < swept then
-		for id, until_frame in pairs( PORTAL_COOLDOWN ) do
-			if now < swept or until_frame <= now or not EntityGetIsAlive( id ) then PORTAL_COOLDOWN[id] = nil end
-		end
-		swept = now
+-- A traveller saved inside the exit must leave it before crossing again.
+-- One timestamp travels with the entity, across Lua states and ID changes,
+-- and disappears with it (including short-lived projectiles).
+local COOLDOWN = "witch_window_ready"
+local function can_cross( id, now, delay, linger )
+	local c = EntityGetFirstComponentIncludingDisabled( id, "VariableStorageComponent", COOLDOWN )
+	local ready = c and ComponentGetValue2( c, "value_int" ) or 0
+	local crossing = ready <= now
+	local next_frame = now + ( crossing and delay or linger )
+	if not c then
+		EntityAddComponent2( id, "VariableStorageComponent", { name = COOLDOWN, _tags = COOLDOWN, value_int = next_frame } )
+	elseif next_frame > ready then
+		ComponentSetValue2( c, "value_int", next_frame )
 	end
-	return now
+	return crossing
 end
 
 local function partner( e, p, age )
@@ -61,20 +63,15 @@ MODES.window = function( e, p, age, x, y )
 		return
 	end
 	local ox, oy = EntityGetTransform( other )
-	local now = portal_frame()
+	local now = run_frame()
 	for _, id in ipairs( creatures_in( x, y, 9, 0, true ) ) do
-		local ready = PORTAL_COOLDOWN[id] or 0
-		if ready <= now then
-			PORTAL_COOLDOWN[id] = now + 50
+		-- Keep the original cooldown and require at least one frame outside.
+		if can_cross( id, now, 50, 2 ) then
 			local ex, ey, rotation, sx, sy = EntityGetTransform( id )
 			EntitySetTransform( id, ox + ( ex - x ), oy + ( ey - y ), rotation, sx, sy )
 			fx_burst( x, y, effect_color( p.element, 0.8 ), 20, 50, 0.4 )
 			fx_burst( ox, oy, effect_color( p.element, 0.8 ), 20, 50, 0.4 )
 			effect_sound( "teleport", ox, oy )
-		else
-			-- Keep the original cooldown, and require a frame outside
-			-- before stepping back in. Standing still is one crossing.
-			PORTAL_COOLDOWN[id] = math.max( ready, now + 2 )
 		end
 	end
 end
@@ -91,15 +88,13 @@ MODES.hand = function( e, p, age, x, y )
 	window( x, y, 4, 6, age, p.element, math.min( 1, age / 12 ) )
 	if not other then return end
 	local ox, oy = EntityGetTransform( other )
-	local now = portal_frame()
+	local now = run_frame()
 	for _, id in ipairs( EntityGetInRadiusWithTag( x, y, 7, "projectile" ) or {} ) do
-		if ( PORTAL_COOLDOWN[id] or 0 ) <= now then
+		if can_cross( id, now, 10, 10 ) then
 			local px, py, rotation, sx, sy = EntityGetTransform( id )
 			EntitySetTransform( id, ox + ( px - x ), oy + ( py - y ), rotation, sx, sy )
 			fx_burst( ox, oy, effect_color( p.element, 0.8 ), 8, 40, 0.3 )
 		end
-		-- it has to leave the window it came out of before a window takes it again
-		PORTAL_COOLDOWN[id] = now + 10
 	end
 end
 

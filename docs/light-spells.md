@@ -92,9 +92,14 @@ permanent exploration record or a spell's documented manga property.
 
 Named pages saved before the manifestation changes receive the corrected Light
 manifestation before ink and misfire processing. Unnamed seals and the separate
-Tracking and Guidance spells keep their existing mechanics. Recasting nearby
-lamps, flowers and sculptures or the same carousel renews the existing display.
-Water, fire and sand flowers retain their separate manifestation behavior.
+Tracking and Guidance spells keep their existing mechanics. Recasting the flying
+lantern anywhere, or a wall lamp at its current position, updates the radius
+without moving its tray or restarting its animation. A new carousel replaces
+the previous color, radius and number of lights for that caster. Piercing adds
+two lights per sign, up to eight extra. A recast beam turns and changes length.
+Lights and fog masks beyond its new end switch off. Renewal preserves the longer
+remaining duration and keeps Golden Ink's light separate. Nearby flowers of
+light also renew. Water, fire and sand flowers keep their distinct behavior.
 
 - `tests/test_light_spells.py`: harmless effects, saved pages, lifetime,
   aimed beams and terrain occlusion, redirection and blocked fog masks,

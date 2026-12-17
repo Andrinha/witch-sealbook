@@ -10,19 +10,16 @@ import sys
 import unittest
 import zlib
 from collections import Counter
-from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import player_signs as ps  # noqa: E402
 
 SEALS = 20  # seals of each sign drawn each way ...
 FLOOR = 16  # ... at least this many cast with both of its signs read right
-# the drawings the reading is still weak on: what it does with them now (2026-10-12), so that it gets no worse
+# Only variants below the general floor need a separate minimum.
 WEAK = {
-    ("levitation", "small"): 3,  # a tiny arrowhead: a column
-    ("expansion", "wiki"): 7,    # corners nested three deep, as the wiki's Enlarge: torn in two Regions turned out ...
-    ("expansion", "two"): 8,     # ... or two arcs of Binding turned out
-    ("diamond", "wiki"): 13,     # drawn in four strokes, a corner each: Binding
+    ("levitation", "small"): 14,  # a tiny arrowhead can still be mistaken for a column
+    ("expansion", "wiki"): 15,    # three nested corners, sometimes split into Regions
     ("purify", "wiki"): 13,      # its curl: the Spiraling Wind's loop
 }
 
@@ -46,8 +43,7 @@ class PlayerSignTests(unittest.TestCase):
         ps.add_book(lua)
         # the legend players learned before a sign was redrawn is told by the bench, not held to here
         tasks = [(key, variant) for key in lua.eval("DICTIONARY_SIGN_ORDER").values() for variant in ps.SHAPES[key] if variant != "old"]
-        with Pool(min(8, os.cpu_count() or 1)) as pool:
-            cls.results = pool.map(_trial, tasks)
+        cls.results = list(ps.run_trials(_trial, tasks, min(8, os.cpu_count() or 1)))
 
     def test_every_sign_reads_as_players_draw_it(self):
         self.assertGreater(len(self.results), 70)

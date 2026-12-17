@@ -22,9 +22,10 @@ local function suspend( id, legacy )
 	end
 end
 
-local function resume( id )
+local function resume( id, e )
+	EntityRemoveTag( e, HOLDING )
 	for _, child in ipairs( EntityGetAllChildren( id ) or {} ) do
-		if EntityHasTag( child, HOLDING ) then return end
+		if child ~= e and EntityHasTag( child, HOLDING ) then return end
 	end
 	for _, name in ipairs( AI ) do
 		for _, comp in ipairs( EntityGetComponentIncludingDisabled( id, name, DISABLED ) or {} ) do
@@ -45,9 +46,9 @@ local function hold( e, p, age, release )
 		suspend( id, age > 0 ) -- an old save already disabled these components without tagging them
 		EntityAddTag( e, HOLDING )
 	end
+	effect_release_on_removal( e )
 	if age >= p.frames then
-		EntityRemoveTag( e, HOLDING )
-		resume( id )
+		resume( id, e )
 		if release then release( id, p ) end
 		EntityKill( e )
 		return
@@ -251,6 +252,41 @@ local function release_scales( id )
 	end
 end
 
+local function scale_body( id, p, restore )
+	local by = p.scale or 0.5
+	if restore then by = 1 / by end
+	-- An old save has no parts tag and used to scale every component.
+	local filter = restore and p.parts or nil
+	for i, sprite in ipairs( EntityGetComponentIncludingDisabled( id, "SpriteComponent", filter or "" ) or {} ) do
+		if not restore and not ComponentGetValue2( sprite, "has_special_scale" ) then override_scale( id, sprite, i ) end
+		if not restore then ComponentAddTag( sprite, p.parts ) elseif filter then ComponentRemoveTag( sprite, filter ) end
+		ComponentSetValue2( sprite, "special_scale_x", ComponentGetValue2( sprite, "special_scale_x" ) * by )
+		ComponentSetValue2( sprite, "special_scale_y", ComponentGetValue2( sprite, "special_scale_y" ) * by )
+		EntityRefreshSprite( id, sprite )
+	end
+	for _, box in ipairs( EntityGetComponentIncludingDisabled( id, "HitboxComponent", filter or "" ) or {} ) do
+		if not restore then ComponentAddTag( box, p.parts ) elseif filter then ComponentRemoveTag( box, filter ) end
+		for _, f in ipairs( { "aabb_min_x", "aabb_max_x", "aabb_min_y", "aabb_max_y" } ) do
+			ComponentSetValue2( box, f, ComponentGetValue2( box, f ) * by )
+		end
+	end
+	if restore then release_scales( id ) end
+end
+
+-- A dispelled spell never reaches its final update. Only undo changes still
+-- marked on this creature, and leave the other holds and reductions in place.
+local REDUCING = "witch_reducing"
+function effect_release_held( e, p )
+	local id = EntityGetParent( e )
+	if id == 0 and p.owner_key then id = effect_owner( p ) end
+	if not id or id == 0 or not EntityGetIsAlive( id ) then return end
+	if EntityHasTag( e, HOLDING ) then resume( id, e ) end
+	if EntityHasTag( e, REDUCING ) then
+		EntityRemoveTag( e, REDUCING )
+		scale_body( id, p, true )
+	end
+end
+
 -- Reduction: the creature is small and weak for a while; its sprites and hitboxes shrink and come back
 local function shrunk( e, p, age )
 	local id = EntityGetParent( e )
@@ -258,35 +294,20 @@ local function shrunk( e, p, age )
 		EntityKill( e )
 		return
 	end
-	local k = p.scale or 0.5
-	local function scale( by, restore )
-		-- An old save has no parts tag and used to scale every component.
-		local filter = restore and p.parts or nil
-		for i, sprite in ipairs( EntityGetComponentIncludingDisabled( id, "SpriteComponent", filter or "" ) or {} ) do
-			if not restore and not ComponentGetValue2( sprite, "has_special_scale" ) then override_scale( id, sprite, i ) end
-			if not restore then ComponentAddTag( sprite, p.parts ) elseif filter then ComponentRemoveTag( sprite, filter ) end
-			ComponentSetValue2( sprite, "special_scale_x", ComponentGetValue2( sprite, "special_scale_x" ) * by )
-			ComponentSetValue2( sprite, "special_scale_y", ComponentGetValue2( sprite, "special_scale_y" ) * by )
-			EntityRefreshSprite( id, sprite )
-		end
-		for _, box in ipairs( EntityGetComponentIncludingDisabled( id, "HitboxComponent", filter or "" ) or {} ) do
-			if not restore then ComponentAddTag( box, p.parts ) elseif filter then ComponentRemoveTag( box, filter ) end
-			for _, f in ipairs( { "aabb_min_x", "aabb_max_x", "aabb_min_y", "aabb_max_y" } ) do
-				ComponentSetValue2( box, f, ComponentGetValue2( box, f ) * by )
-			end
-		end
+	if not EntityHasTag( e, REDUCING ) then
+		EntityAddTag( e, REDUCING )
+		effect_release_on_removal( e )
 	end
-	if age == 0 then
+	if age == 0 and not p.parts then
 		p.parts = reduction_slot( id )
 		effect_set( e, "parts", p.parts )
-		scale( k )
+		scale_body( id, p, false )
 		give_effect( id, MISC .. "effect_weaken.xml", p.frames )
 		give_effect( id, MISC .. "effect_movement_slower_2x.xml", p.frames )
 		fx_burst( p.hx, p.hy - 5, fx_color( "flicker", 0.5 ), 20, 40, 0.5 )
 	end
 	if age >= p.frames then
-		scale( 1 / k, true )
-		release_scales( id )
+		effect_release_held( e, p )
 		local x, y = EntityGetTransform( id )
 		fx_burst( x, y - 5, fx_color( "flicker", 0.5 ), 16, 50, 0.4 )
 		EntityKill( e )

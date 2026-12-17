@@ -180,6 +180,14 @@ class Modifiers(unittest.TestCase):
                 self.assertIn(text, spell["summary"])
             self.assertIn(f"{behavior}:", self.lua.eval("seal_page_data")(spell), key)
 
+    def test_summary_explains_piercing_and_stability_on_lights_and_sculptures(self):
+        for key, text in (("carousel", "more lights"), ("torchstag", "more sculptures")):
+            page = self.lua.table_from(dict(named=key, extras=self.lua.table_from(dict(pierce=3, still=2))))
+            title = self.lua.globals().spell_summary(page)
+            self.assertIn(text, title)
+            self.assertIn("lasts longer", title)
+            self.assertNotIn("pierces", title)
+
     def test_a_whole_seal_alone_adds_nothing(self):
         for key in ("water_dragon", "time_stop", "spiraling_flame", "petrification"):
             spell = self.read(key)

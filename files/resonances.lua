@@ -277,31 +277,30 @@ RESONANCES = {
 		recipe = { forms = { "Wave" }, signs = { "link" }, element = "lightning" },
 		hint = "A wave of lightning, linked to all it reaches." },
 	{ key = "rampart", name = "Rampart", on = set( "nova" ), needs = { solid = 0.5 }, consumes = { "solid" },
-		text = "a ring of walls round you", recharge = 60,
+		text = "a ring of walls", recharge = 60,
 		about = function( s )
 			local a = RA.rampart( w( s, "grow" ) )
-			return "Solidification in the wave: where it stops, " .. a.pieces .. " blocks of its element set in a ring round you, "
-				.. a.r .. " px out, for " .. math.floor( a.frames / 60 ) .. " s"
+			return "Solidification sets up to " .. a.pieces .. " blocks in a ring " .. a.r
+				.. " px from the wave's center for " .. math.floor( a.frames / 60 ) .. " s"
 		end,
 		recipe = { forms = { "Wave" }, signs = { "solidify" }, element = "earth" },
-		hint = "A wave that sets solid where it stops." },
+		hint = "A wave that sets solid in a ring." },
 	---- fields ----
 	{ key = "healing_spring", name = "Healing Spring", on = set( "field" ), natures = set( "wet" ), needs = { purify = 0.5 },
 		consumes = { "purify" }, replaces = true, forbidden = true, text = "heals - forbidden", recharge = 240,
-		about = function() return "Purified water held round you: a spring that heals whoever stands in it. Magic on the body - "
-			.. "the Knights Moralis will come" end,
+		about = function() return "Purified water held round you: a spring that heals whoever stands in it. Magic on the body is forbidden" end,
 		recipe = { forms = { "Field" }, signs = { "purify" }, element = "water" },
 		hint = "Clean water that stays round you. Some magic is forbidden for a reason." },
 	{ key = "frenzy", name = "Frenzy", on = set( "field" ), natures = set( "hot" ), needs = { strong = 0.5 }, consumes = { "strong" },
 		replaces = true, forbidden = true, text = "drives creatures mad - forbidden", recharge = 180,
 		about = function() return "Strengthened fire held at the cursor: the creatures in it fly into a rage and fall on whatever is "
-			.. "near them. Magic on the mind - the Knights Moralis will come" end,
+			.. "near them. Magic on the mind is forbidden" end,
 		recipe = { forms = { "Field" }, signs = { "strengthen" }, element = "fire" },
 		hint = "A circle of fire, made stronger still. It burns minds." },
 	{ key = "charm", name = "Charm", on = set( "field" ), natures = set( "sparkling,ghostly" ), needs = { mimic = 0.5 },
 		consumes = { "mimic" }, replaces = true, forbidden = true, text = "charms creatures - forbidden", recharge = 240,
 		about = function() return "Lights at the cursor that the creatures in them follow (Mimicry): they fight on your side for a "
-			.. "while. Magic on the mind - the Knights Moralis will come" end,
+			.. "while. Magic on the mind is forbidden" end,
 		recipe = { forms = { "Field" }, signs = { "mimicry" }, element = "flicker" },
 		hint = "Dazzling lights in a circle, and a sign that makes others copy." },
 	{ key = "updraft", name = "Updraft", on = set( "field" ), natures = set( "airy" ), needs = { gust = 0.5 }, consumes = { "gust" },

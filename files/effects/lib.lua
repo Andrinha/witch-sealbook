@@ -16,7 +16,8 @@ MISC = "data/entities/misc/"
 
 -- These fields refer to actors and items. Keep their saved keys alongside
 -- the current IDs. "owner" can be the victim (Envelopment), so guessing the player on reload is unsafe.
-local REFERENCES = { owner = "owner_key", caster = "caster_key", target = "target_key", host = "host_key", item = "item_key" }
+local REFERENCES = { owner = "owner_key", caster = "caster_key", target = "target_key", host = "host_key",
+	item = "item_key", channel_book = "channel_book_key" }
 
 -- A spell's own light and the extra one from golden ink can be added in either order on a recast.
 -- Older saves have no tags. Identify those lights once by their colors.
@@ -29,6 +30,32 @@ function effect_find_light( e, tag, r, g, b )
 			return c
 		end
 	end
+end
+
+-- Lamps and carousels keep a single light through recasts. Use the previous
+-- color to find it in an older save, even when the new seal changes element.
+local function lamp_color( mode, element )
+	if mode == "lamp" then return { 255, 235, 170 } end
+	if element ~= "light" and DICTIONARY_ELEMENTS[element] then return DICTIONARY_ELEMENTS[element].color end
+	return { 255, 230, 170 }
+end
+
+function effect_lamp_light( e, p, params )
+	params = params or p
+	local old = lamp_color( p.mode, p.element )
+	local light = effect_find_light( e, "witch_lamp_light", old[1], old[2], old[3] )
+	local c = lamp_color( p.mode, params.element )
+	local radius = math.floor( ( p.mode == "lamp" and 170 or 90 ) * ( params.big or 1 ) )
+	if not light then
+		EntityAddComponent2( e, "LightComponent", { _tags = "witch_lamp_light", update_properties = true,
+			radius = radius, r = c[1], g = c[2], b = c[3], fade_out_time = p.mode == "lamp" and 1.5 or 1 } )
+		return
+	end
+	ComponentSetValue2( light, "update_properties", true )
+	ComponentSetValue2( light, "radius", radius )
+	ComponentSetValue2( light, "r", c[1] )
+	ComponentSetValue2( light, "g", c[2] )
+	ComponentSetValue2( light, "b", c[3] )
 end
 
 local GOLD = "witch_ink_glow"
@@ -219,20 +246,39 @@ function effect_age( p )
 	return run_frame() - ( p.born or 0 )
 end
 
+-- A recast starts at age zero on its next update, just like a fresh effect.
+-- Leave the birth time unset until then. Frame zero itself is a valid birth time.
+function effect_restart( e )
+	for _, comp in ipairs( EntityGetComponent( e, "VariableStorageComponent" ) or {} ) do
+		if ComponentGetValue2( comp, "name" ) == "born" then
+			EntityRemoveComponent( e, comp )
+			return
+		end
+	end
+end
+
 -- A recast can outlast the first spell, but must not cut it short or apply its changes twice.
 function effect_extend( e, frames )
 	local p = effect_params( e )
-	local age = ( p.born or 0 ) > 0 and math.max( 0, effect_age( p ) ) or 0
+	local age = p.born and math.max( 0, effect_age( p ) ) or 0
 	if age + frames > p.frames then effect_set( e, "frames", age + frames ) end
 	return p
 end
 
--- The quill of water draws with the button while it lasts (manifest.lua M.wand): the books don't cast meanwhile. A wait
--- longer than any quill lasts was set before the run's clock (a game saved by an older version): it is over.
+-- The quill uses its caster's fire button while it exists. An early removal must release it, too.
+-- Older saves kept only a deadline for the whole run. Ignore deadlines longer than any quill lasts.
+BUSY_VAR = "witch_notebook.busy_until"
 local QUILL_LONGEST = 60 * 60
-function book_busy( now )
-	local busy = tonumber( GlobalsGetValue( "witch_notebook.busy_until", "0" ) ) or 0
-	return now < busy and busy - now <= QUILL_LONGEST
+function book_busy( now, owner )
+	local busy = tonumber( GlobalsGetValue( BUSY_VAR, "0" ) ) or 0
+	if now < busy and busy - now <= QUILL_LONGEST then return true end
+	for _, e in ipairs( EntityGetWithTag( "witch_water_quill" ) or {} ) do
+		if EntityGetIsAlive( e ) then
+			local p = effect_params( e )
+			if p.owner == owner and ( not p.born or now - p.born < p.frames ) then return true end
+		end
+	end
+	return false
 end
 
 -- Some PhysicsBody2 props discard their entity after initialization. A tracer
@@ -456,14 +502,9 @@ function held_as( id, look )
 end
 
 -- the kind of damage an element deals most, as EntityInflictDamage names it
-local KINDS = { fire = "DAMAGE_FIRE", ice = "DAMAGE_ICE", slice = "DAMAGE_SLICE", electricity = "DAMAGE_ELECTRICITY",
-	explosion = "DAMAGE_EXPLOSION", projectile = "DAMAGE_PROJECTILE" }
 function effect_damage_kind( element )
-	local best, most = "DAMAGE_PROJECTILE", 0
-	for kind, v in pairs( ( DICTIONARY_LOOKS[element] or {} ).damage or {} ) do
-		if v > most then best, most = KINDS[kind] or best, v end
-	end
-	return best
+	local kind = dictionary_main_damage( DICTIONARY_LOOKS[element] )
+	return DICTIONARY_DAMAGE_TYPES[kind] or "DAMAGE_PROJECTILE"
 end
 
 -- Damage done by the seal's caster
@@ -543,25 +584,27 @@ BOILS = { from = "water,water_salt,water_swamp,swamp,water_ice,blood_cold,mud,ur
 FREEZES = { from = "water,water_salt,water_swamp,swamp,blood,slime,mud",
 	to = "ice_static,ice_static,ice_static,ice_static,ice_blood_static,ice_slime_static,ice_static" }
 
+local SOUND = {
+	magic = { "data/audio/Desktop/projectiles.bank", "projectiles/magic/create" },
+	fire_jet = { "data/audio/Desktop/projectiles.bank", "player_projectiles/flamethrower/create" },
+	fire_shot = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_fire_heavy/create" },
+	fire_ring = { "data/audio/Desktop/projectiles.bank", "player_projectiles/circle_of/create" },
+	fire_blast = { "data/audio/Desktop/explosion.bank", "explosions/magic_rocket_big" },
+	laser = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_laser/create" },
+	teleport = { "data/audio/Desktop/misc.bank", "misc/teleport_use" },
+	grow = { "data/audio/Desktop/misc.bank", "misc/root_grow" },
+	curse = { "data/audio/Desktop/misc.bank", "game_effect/polymorph/create" },
+	angry = { "data/audio/Desktop/event_cues.bank", "event_cues/angered_the_gods/create" },
+	statue = { "data/audio/Desktop/animals.bank", "animals/statue/appear" },
+	earth = { "data/audio/Desktop/projectiles.bank", "player_projectiles/crumbling_earth/create" },
+	beam = { "data/audio/Desktop/misc.bank", "misc/beam_from_sky_hit" },
+	heart = { "data/audio/Desktop/event_cues.bank", "event_cues/heart_fullhp/create" },
+	spark = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_lightning/create" },
+	gust = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_burst_of_air/create" },
+}
+
 function effect_sound( event, x, y )
-	local banks = { magic = { "data/audio/Desktop/projectiles.bank", "projectiles/magic/create" },
-		fire_jet = { "data/audio/Desktop/projectiles.bank", "player_projectiles/flamethrower/create" },
-		fire_shot = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_fire_heavy/create" },
-		fire_ring = { "data/audio/Desktop/projectiles.bank", "player_projectiles/circle_of/create" },
-		fire_blast = { "data/audio/Desktop/explosion.bank", "explosions/magic_rocket_big" },
-		laser = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_laser/create" },
-		teleport = { "data/audio/Desktop/misc.bank", "misc/teleport_use" },
-		grow = { "data/audio/Desktop/misc.bank", "misc/root_grow" },
-		curse = { "data/audio/Desktop/game_effect.bank", "game_effect/polymorph/create" },
-		angry = { "data/audio/Desktop/event_cues.bank", "event_cues/angered_the_gods/create" },
-		statue = { "data/audio/Desktop/animals.bank", "animals/statue/appear" },
-		earth = { "data/audio/Desktop/projectiles.snd", "player_projectiles/crumbling_earth/create" },
-		beam = { "data/audio/Desktop/misc.bank", "misc/beam_from_sky_hit" },
-		heart = { "data/audio/Desktop/event_cues.bank", "event_cues/heart_fullhp/create" },
-		spark = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_lightning/create" },
-		gust = { "data/audio/Desktop/projectiles.bank", "player_projectiles/bullet_burst_of_air/create" },
-	}
-	local s = banks[event] or banks.magic
+	local s = SOUND[event] or SOUND.magic
 	GamePlaySound( s[1], s[2], x, y )
 end
 
@@ -595,13 +638,13 @@ function effect_channel( p )
 	local book = p.channel_book
 	local controls = owner and EntityGetFirstComponent( owner, "ControlsComponent" )
 	local inv = owner and EntityGetFirstComponent( owner, "Inventory2Component" )
-	if not controls or not inv or not EntityGetIsAlive( book )
+	if not controls or not inv or not book or book <= 0 or not EntityGetIsAlive( book )
 		or EntityGetRootEntity( book ) ~= owner
 		or ComponentGetValue2( inv, "mActiveItem" ) ~= book
 		or ComponentGetValue2( controls, "enabled" ) == false
 		or not ComponentGetValue2( controls, "mButtonDownFire" )
 		or GlobalsGetValue( book_var( book_key_of( book ), "active_spell" ), "" ) ~= p.channel_spell
-		or book_busy( run_frame() ) then
+		or book_busy( run_frame(), owner ) then
 		return
 	end
 	return owner, controls

@@ -3,10 +3,14 @@ drawn, it turns its seal on the witch herself - a field round the caster, whatev
 
 python tests/test_selection.py
 """
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from harness import load_reader, load_cast
 from run_tests import seal_tree
+import make_grimoire as Generator
 
 
 def seal(lua, sigils, signs=()):
@@ -58,6 +62,21 @@ class Selection(unittest.TestCase):
         spell = self.spell(["selection"], [("stability", False), ("stability", False)])
         self.assertIsNone(spell["manifest"])
         self.assertEqual("field", spell["form"])
+
+    def test_rebuilding_the_named_seal_keeps_the_flying_book_and_its_duration(self):
+        key = "expansion_levitation"
+        output = Path(__file__).resolve().parent / "output"
+        output.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=output, suffix=".lua", delete=False) as target:
+            self.addCleanup(Path(target.name).unlink, missing_ok=True)
+            target.write(Path(Generator.OUT).read_bytes())
+        with patch.object(Generator, "OUT", target.name):
+            entries, _ = Generator.build(only={key}, verbose=False)
+        page = next(e for e in entries if e["key"] == key)
+        self.assertEqual("book", page["manifest"])
+        self.assertIn(";manifest=book;", page["spell"])
+        self.assertIn(";named=expansion_levitation;", page["spell"])
+        self.assertIn("still:3.84", page["spell"])
 
 
 class Casts(unittest.TestCase):

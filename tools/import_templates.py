@@ -43,7 +43,8 @@ def resample(stroke, n=POINTS_PER_STROKE):
 
 
 def load(name):
-    return {e["id"]: e for e in json.load(open(os.path.join(SRC, name), encoding="utf-8"))}
+    with open(os.path.join(SRC, name), encoding="utf-8") as source:
+        return {e["id"]: e for e in json.load(source)}
 
 
 def stroke_length(stroke):
@@ -147,12 +148,16 @@ def levitation(arrow, base=1.0):
 # More ways the same sign gets drawn: hands draw levitation as an arrow, its head and base much smaller
 # than the simulator's (seal.lua wants these with all three strokes)
 VARIANTS = {
-    "levitation": [levitation(0.5), levitation(0.5, 0.4)],
+    "levitation": [levitation(0.5), levitation(0.5, 0.4), levitation(0.25, 0.55)],
     # a long stem on a short base: without a head it is still a column, not an arrow-like levitation
     "column": [[line((0.5, 0.1), (0.5, 0.78)), line((0.36, 0.78), (0.64, 0.78))]],
     # the wiki's own Expansion: corners one inside the other, not two alike one over the other - drawn so, the two
     # read as Binding's arcs, one inside the other
-    "expansion": [nested_corners(2, 0.3)],
+    # Keep the older two-corner variant first. The wider steps and the triple
+    # corner (as on Water Dragon) have their own stroke limits in seal.lua.
+    "expansion": [nested_corners(2, 0.3), nested_corners(2, 0.4), nested_corners(3, 0.25)],
+    # A tall diamond drawn in several strokes, as distinct from Binding's two open arcs.
+    "diamond": [[line((0.5, 0.04), (0.8, 0.5), (0.5, 0.96), (0.2, 0.5), (0.5, 0.04))]],
     # Regions drawn as a round arch, not a sharp chevron: hands round its top (Flame Shot's rows of them) and the arch,
     # nearer Projection's box than the chevron, read as Projection
     "regions": [[[(0.5 - 0.36 * math.cos(math.pi * i / 24), 0.85 - 0.5 * math.sin(math.pi * i / 24) ** 1.2) for i in range(25)]]],
@@ -242,7 +247,8 @@ def main():
         lines.append(f"\t{key} = {{ {lua_shape(strokes, traced=False)} }},")
     lines.append("}")
     out = os.path.join(MOD, "files", "templates.lua")
-    open(out, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+    with open(out, "w", encoding="utf-8", newline="\n") as dest:
+        dest.write("\n".join(lines) + "\n")
     print("written", out)
 
 

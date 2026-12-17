@@ -13,7 +13,7 @@ if not vel or not proj then return end
 local now = run_frame() -- the run's clock, which goes on across Save & Quit (run_clock.lua)
 local vx, vy = ComponentGetValue2( vel, "mVelocity" )
 local born = hit_var( e, "witch_boomerang_born" )
-if not born or born == 0 then
+if not born then
 	born = now
 	effect_set( e, "witch_boomerang_born", now )
 	effect_set( e, "witch_boomerang_speed", math.sqrt( vx * vx + vy * vy ) )

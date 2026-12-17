@@ -826,7 +826,9 @@ SPELLS = [
       "Seal_of_Expansion_and_Levitation_Redraw.png", NICHE,
       [sig("selection", 0, 0, 0.46)] + around("expansion", D4, 0.62, 0.42) + around("stability", C4, 0.8, 0.24)
       + around("column", [a + s for a in C4 for s in (-18, 18)], 0.84, 0.1),
-      expect={"manifest": "book"},
+      # Selection normally makes a field on the caster. Only this whole seal carries the flying book.
+      expect={"manifest": "book"}, manifest="book",
+      cast={"form": "column", "b": {"thrust": 2.65, "grow": 6.53, "still": 3.84}},
       effect="The book grows and floats under the witch's feet - you can fly on it."),
     S("tracking", "Tracking Spell", "Tracking Spell", "Tracking Spell", "Tracking_Spell_Redraw.jpg", NICHE,
       traced=True, manifest="tracking",
@@ -916,7 +918,7 @@ SPELLS = [
       traced=True, manifest="petrify", forbidden=True, status="whole", crop=(0, 0, 2476, 2414), trace_size=1600, book="tome",
       note="The anime's seal (the copyright line under it cut off), traced finely: it fills a Great Tome's page.",
       effect="Forbidden magic: a grey aura grows slowly from the target and turns everything inside it to stone - rock, "
-             "water, creatures, and the witch too if they don't get away in time. The Knights Moralis come for it."),
+             "water, creatures, and the witch too if they don't get away in time. A visible seal alerts the Knights Moralis."),
     S("dragons_labyrinth", "Dragon's Labyrinth", "Seal of the Dragon's Labyrinth", "Seal of the Dragon's Labyrinth", "Illusory_labyrinth_spell_redraw_complete.png", FORBIDDEN,
       traced=True, manifest="labyrinth", forbidden=True, status="whole",
       effect="Forbidden magic: space at the target closes on itself - whoever leaves over the edge comes back from the other side."),
@@ -929,7 +931,7 @@ SPELLS = [
       [sig("water", 0, 0.05, 0.4)] + [glaive(a) for a in (45, 135, 225, 315)] + around("convergence", C4, 0.7, 0.2) + around("purify", D4, 0.7, 0.2),
       expect={"element": "ice"}, manifest="heal", forbidden=True, status="interpreted",
       note="No healingcraft seals survive; water, purification, convergence and glaives - magic on the body.",
-      effect="Forbidden magic: the witch's wounds close. The Knights Moralis come for it."),
+      effect="Forbidden magic: the witch's wounds close. A visible seal alerts the Knights Moralis."),
     S("golem", "Golem", "Golem", "Golem", "Golem_Cropped.png", FORBIDDEN,
       [sig("earth", 0, 0.1, 0.6), sig("horse", 0, -0.46, 0.4)] + [glaive(a) for a in (80, 100)] + around("strengthen", [200, 340], 0.7, 0.24),
       expect={"element": "earth"}, manifest="golem", forbidden=True, status="interpreted",

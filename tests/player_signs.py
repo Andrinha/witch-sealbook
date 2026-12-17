@@ -17,9 +17,26 @@ import os
 import random
 import sys
 from collections import Counter
+from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_tests as fx  # noqa: E402
+
+
+def run_trials(worker, tasks, jobs):
+    """Keep the same cases and order when the host disallows worker pipes."""
+    jobs = min(jobs, len(tasks))
+    if jobs > 1:
+        try:
+            pool = Pool(jobs)
+        except PermissionError as exc:
+            print(f"Cannot start worker pool ({exc}). Running all signs sequentially.", file=sys.stderr)
+        else:
+            with pool:
+                yield from pool.imap(worker, tasks)
+            return
+    yield from map(worker, tasks)
+
 
 # ---- shape helpers (y down) ----
 

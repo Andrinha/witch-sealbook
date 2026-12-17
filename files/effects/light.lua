@@ -148,7 +148,8 @@ MODES.column = function( e, p, age, x, y )
 	local width = p.ancient == 1 and 5 or 2.5
 	-- Update every frame so turning or newly blocked beams leave no lit masks
 	-- along the previous path. Visibility follows these offsets in run.lua.
-	for h = 0, p.height, 60 do
+	-- A shorter recast also has to darken the points past its new end.
+	for h = 0, math.max( p.height, ( #lights - 1 ) * 60 ), 60 do
 		set_point( e, lights, h / 60 + 1, BEAM, bx + dx * h - x, by + dy * h - y,
 			length > 0 and h <= length and fade * 80 or 0 )
 	end
@@ -243,8 +244,7 @@ MODES.lamp = function( e, p, age, x, y )
 		EntityKill( e )
 		return
 	end
-	-- (Expansion widens its light)
-	if age == 0 then EntityAddComponent2( e, "LightComponent", { radius = math.floor( 170 * ( p.big or 1 ) ), r = 255, g = 235, b = 170, fade_out_time = 1.5 } ) end
+	if age == 0 then effect_lamp_light( e, p ) end
 	local bob = math.sin( age * 0.05 ) * 1.5
 	local rim, wall, tip = 0, 0
 	if p.lantern == 1 then

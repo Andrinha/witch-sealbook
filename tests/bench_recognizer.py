@@ -1,6 +1,6 @@
 """Speed of seal recognition: parses a fixed set of varied synthetic seals and reports the time per seal.
-The results (every symbol's key, inversion and turn, and the spell) can be saved and compared, to prove
-that a speed-up changes nothing.
+The results (every recognized symbol's key, inversion, turn and score, or the parse error)
+can be saved and compared to check the impact of a speed-up.
 
 Usage (from the mod folder):
     python tests/bench_recognizer.py                 # time it
@@ -48,11 +48,28 @@ def signature(lua, strokes):
     return " ".join(symbols)
 
 
-def main():
+def turns(sig):
+    """Keep each angle with its symbol. Two symbols can exchange turns."""
+    if "@" not in sig:
+        return []
+    return sorted(item.rsplit(":", 1)[0] for item in sig.split())
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--save")
     ap.add_argument("--compare")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+    if args.compare:
+        try:
+            with open(args.compare, encoding="utf-8") as source:
+                base = json.load(source)
+        except (OSError, ValueError) as exc:
+            ap.error(f"cannot read {args.compare} ({exc})")
+        if not isinstance(base, list) or not all(isinstance(sig, str) for sig in base):
+            ap.error("expected a list of recognition results")
+        if len(base) != SEALS:
+            ap.error(f"expected {SEALS} results in {args.compare}, found {len(base)}")
     lua = t.load_mod()
     seals = make_seals(lua)
     parse = lua.eval("parse_seal")
@@ -64,20 +81,19 @@ def main():
     symbols = sum(len(s) for s in seals)
     print(f"{len(seals)} seals ({symbols} strokes): {ms:.1f} ms per seal")
     sigs = [signature(lua, s) for s in seals]
-    if args.save:
-        json.dump(sigs, open(args.save, "w", encoding="utf-8"), ensure_ascii=False, indent=0)
     if args.compare:
-        base = json.load(open(args.compare, encoding="utf-8"))
         diff = [(i, a, b) for i, (a, b) in enumerate(zip(base, sigs)) if a != b]
         print(f"same results: {len(sigs) - len(diff)}/{len(sigs)}")
         # what was recognized, without the scores (an approximate method never gets them exactly)
         meaning = lambda sig: " ".join(sorted(x.split("@")[0] for x in sig.split())) if "@" in sig else sig
-        turns = lambda sig: sorted(int(x.split("@")[1].split(":")[0]) for x in sig.split()) if "@" in sig else []
         same_meaning = sum(meaning(a) == meaning(b) for a, b in zip(base, sigs))
         same_turns = sum(turns(a) == turns(b) for a, b in zip(base, sigs))
         print(f"same symbols recognized: {same_meaning}/{len(sigs)}, same turns: {same_turns}/{len(sigs)}")
         for i, a, b in diff[:10]:
             print(f"  #{i}\n    was {a}\n    now {b}")
+    if args.save:
+        with open(args.save, "w", encoding="utf-8") as target:
+            json.dump(sigs, target, ensure_ascii=False, indent=0)
 
 
 if __name__ == "__main__":
